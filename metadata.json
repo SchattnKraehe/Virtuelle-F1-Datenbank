@@ -1,0 +1,6 @@
+{
+  "name": "Racehub",
+  "description": "Moderne F1-Sim-Racing-Liga-Plattform mit flexiblen Divisionen, Fahrerprofilen, Marktwerten, Finanzen und snapshot-basierter Leistungsbewertung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

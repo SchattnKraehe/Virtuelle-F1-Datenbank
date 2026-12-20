@@ -1,0 +1,399 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 't.uebermuth@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 't.uebermuth@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/userAccounts/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    function isLeagueDirector() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/userAccounts/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.role == 'league_director' &&
+        get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isAdminOrDirector() {
+      return isAdmin() || isLeagueDirector();
+    }
+
+    // Entity validation blueprints
+    function isValidSeason(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'status', 'divisionCount', 'divisionNames', 'startDate', 'endDate']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.code is string && data.code.size() <= 20 &&
+        data.name is string && data.name.size() <= 80 &&
+        data.status in ['active', 'preview', 'archived'] &&
+        data.divisionCount is number && data.divisionCount >= 1 && data.divisionCount <= 10 &&
+        data.divisionNames is list && data.divisionNames.size() >= 1 && data.divisionNames.size() <= 10 &&
+        data.startDate is string && data.startDate.size() <= 32 &&
+        data.endDate is string && data.endDate.size() <= 32 &&
+        (!('licenseSettled' in data) || data.licenseSettled is bool) &&
+        (!('licenseSettledAt' in data) || (data.licenseSettledAt is string && data.licenseSettledAt.size() <= 64)) &&
+        (!('licenseSettledCount' in data) || (data.licenseSettledCount is number && data.licenseSettledCount >= 0));
+    }
+
+    function isValidTeam(data) {
+      return data.keys().hasAll(['id', 'name', 'shortName', 'color', 'secondaryColor', 'countryCode', 'baseBudget', 'performanceFactor']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.name is string && data.name.size() <= 80 &&
+        data.shortName is string && data.shortName.size() <= 24 &&
+        data.color is string && data.color.size() <= 16 &&
+        data.secondaryColor is string && data.secondaryColor.size() <= 16 &&
+        data.countryCode is string && data.countryCode.size() <= 8 &&
+        data.baseBudget is number && data.baseBudget >= 0 &&
+        data.performanceFactor is number && data.performanceFactor >= 0.5 && data.performanceFactor <= 1.5;
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll(['id', 'name', 'number', 'countryCode', 'status', 'division', 'isBlankProfile', 'marketValue', 'baseOvr', 'pace', 'consistency', 'racecraft', 'experience', 'balance']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.number is number && data.number >= 0 && data.number <= 999 &&
+        data.countryCode is string && data.countryCode.size() <= 8 &&
+        data.status in ['Teamfahrer', 'Free Agent', 'Nicht verfügbar'] &&
+        data.division is number && data.division >= 1 && data.division <= 10 &&
+        data.isBlankProfile is bool &&
+        data.marketValue is number && data.marketValue >= 0 &&
+        data.baseOvr is number && data.baseOvr >= 1 && data.baseOvr <= 100 &&
+        data.pace is number && data.pace >= 1 && data.pace <= 100 &&
+        data.consistency is number && data.consistency >= 1 && data.consistency <= 100 &&
+        data.racecraft is number && data.racecraft >= 1 && data.racecraft <= 100 &&
+        data.experience is number && data.experience >= 1 && data.experience <= 100 &&
+        data.balance is number &&
+        (!('seasonRole' in data) || data.seasonRole in ['Stammfahrer', 'Ersatzfahrer', 'Nicht verfügbar']);
+    }
+
+    function isValidRace(data) {
+      return data.keys().hasAll(['id', 'seasonId', 'round', 'name', 'track', 'countryCode', 'date', 'status', 'division', 'results']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.seasonId is string && data.seasonId.size() <= 64 &&
+        data.round is number && data.round >= 1 && data.round <= 50 &&
+        data.name is string && data.name.size() <= 80 &&
+        data.track is string && data.track.size() <= 80 &&
+        data.countryCode is string && data.countryCode.size() <= 8 &&
+        data.date is string && data.date.size() <= 32 &&
+        data.status in ['upcoming', 'completed'] &&
+        data.division is number && data.division >= 1 && data.division <= 10 &&
+        (!('registrationDeadline' in data) || (data.registrationDeadline is string && data.registrationDeadline.size() <= 32)) &&
+        (!('trackImageUrl' in data) || (data.trackImageUrl is string && data.trackImageUrl.size() <= 300)) &&
+        data.results is list && data.results.size() <= 30;
+    }
+
+    function isValidFinance(data) {
+      return data.keys().hasAll(['id', 'driverId', 'seasonId', 'category', 'amount', 'description', 'date']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.driverId is string && data.driverId.size() <= 64 &&
+        data.seasonId is string && data.seasonId.size() <= 64 &&
+        data.category in ['Gehalt', 'Sponsor', 'Punkte-Prämie', 'Lizenzkosten', 'Leihvertrag', 'Strafe', 'Gebühr'] &&
+        data.amount is number &&
+        data.description is string && data.description.size() <= 160 &&
+        data.date is string && data.date.size() <= 32;
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll(['id', 'seasonId', 'driverId', 'fromTeamId', 'toTeamId', 'racesCount', 'startRound', 'fee', 'status']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.seasonId is string && data.seasonId.size() <= 64 &&
+        data.driverId is string && data.driverId.size() <= 64 &&
+        data.fromTeamId is string && data.fromTeamId.size() <= 64 &&
+        data.toTeamId is string && data.toTeamId.size() <= 64 &&
+        data.racesCount is number && data.racesCount >= 1 && data.racesCount <= 30 &&
+        data.startRound is number && data.startRound >= 1 && data.startRound <= 50 &&
+        data.fee is number && data.fee >= 0 &&
+        data.status in ['Aktiv', 'Abgeschlossen', 'Geplant'];
+    }
+
+    function isValidPenalty(data) {
+      return data.keys().hasAll(['id', 'seasonId', 'driverId', 'division', 'reason', 'timePenaltySec', 'penaltyPoints', 'gridDrop', 'fineAmount', 'status', 'date']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.seasonId is string && data.seasonId.size() <= 64 &&
+        data.driverId is string && data.driverId.size() <= 64 &&
+        data.division is number && data.division >= 1 && data.division <= 10 &&
+        data.reason is string && data.reason.size() <= 200 &&
+        data.timePenaltySec is number && data.timePenaltySec >= 0 &&
+        data.penaltyPoints is number && data.penaltyPoints >= 0 &&
+        data.gridDrop is number && data.gridDrop >= 0 &&
+        data.fineAmount is number && data.fineAmount >= 0 &&
+        data.status in ['Bestätigt', 'In Prüfung', 'Aufgehoben'] &&
+        data.date is string && data.date.size() <= 32;
+    }
+
+    function isValidLicense(data) {
+      return data.keys().hasAll(['id', 'seasonId', 'driverId', 'tier', 'penaltyPoints', 'cost', 'status', 'validUntil']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.seasonId is string && data.seasonId.size() <= 64 &&
+        data.driverId is string && data.driverId.size() <= 64 &&
+        data.tier in ['Superlizenz A', 'Lizenz B', 'Rookie C', 'Gesperrt'] &&
+        data.penaltyPoints is number && data.penaltyPoints >= 0 &&
+        data.cost is number && data.cost >= 0 &&
+        data.status in ['Aktiv', 'Verwarnung', 'Entzogen'] &&
+        data.validUntil is string && data.validUntil.size() <= 32;
+    }
+
+    function isValidLeagueSettings(data) {
+      return data.keys().hasAll(['leagueName', 'realisticPerformance', 'settingsVersion', 'teamFactors']) &&
+        data.leagueName is string && data.leagueName.size() <= 60 &&
+        data.realisticPerformance is bool &&
+        data.settingsVersion is number && data.settingsVersion >= 1 &&
+        data.teamFactors is map;
+    }
+
+    function isValidSettingsHistory(data) {
+      return data.keys().hasAll(['id', 'version', 'realisticPerformance', 'teamFactors', 'note', 'changedAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.version is number && data.version >= 1 &&
+        data.realisticPerformance is bool &&
+        data.teamFactors is map &&
+        data.note is string && data.note.size() <= 200 &&
+        data.changedAt is string && data.changedAt.size() <= 64;
+    }
+
+    function isValidRegId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isTeamPrincipalFor(teamId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/teams/$(teamId)) &&
+        get(/databases/$(database)/documents/teams/$(teamId)).data.principalUid == request.auth.uid;
+    }
+
+    function isValidRaceRegistration(data) {
+      return data.keys().hasAll(['id', 'raceId', 'seasonId', 'division', 'teamId', 'driverId', 'isLoan', 'status', 'registeredByRole', 'registeredByName', 'updatedAt']) &&
+        isValidRegId(data.id) &&
+        data.raceId is string && data.raceId.size() <= 64 &&
+        data.seasonId is string && data.seasonId.size() <= 64 &&
+        data.division is number && data.division >= 1 && data.division <= 10 &&
+        data.teamId is string && data.teamId.size() <= 64 &&
+        data.driverId is string && data.driverId.size() <= 64 &&
+        data.isLoan is bool &&
+        data.status in ['Angemeldet', 'Abgemeldet'] &&
+        (!('isLate' in data) || data.isLate is bool) &&
+        (!('paymentAmount' in data) || (data.paymentAmount is number && data.paymentAmount >= 0)) &&
+        data.registeredByRole in ['team_principal', 'admin'] &&
+        data.registeredByName is string && data.registeredByName.size() <= 80 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['email']) &&
+        data.keys().hasOnly(['email', 'linkedDriverId', 'displayName', 'updatedAt']) &&
+        data.email is string && data.email.size() <= 160;
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'linkedDriverId', 'linkedTeamId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'linkedDriverId', 'linkedTeamId', 'eaName', 'psnName', 'discordName', 'createdAt', 'updatedAt']) &&
+        isValidRegId(data.uid) &&
+        data.email is string && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() <= 80 &&
+        data.role in ['visitor', 'driver', 'team_principal', 'league_director', 'admin'] &&
+        data.status in ['pending', 'active'] &&
+        data.linkedDriverId is string && data.linkedDriverId.size() <= 64 &&
+        data.linkedTeamId is string && data.linkedTeamId.size() <= 64 &&
+        (!('eaName' in data) || (data.eaName is string && data.eaName.size() <= 64)) &&
+        (!('psnName' in data) || (data.psnName is string && data.psnName.size() <= 64)) &&
+        (!('discordName' in data) || (data.discordName is string && data.discordName.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Public league collections (non-PII sporting data)
+    match /seasons/{seasonId} {
+      allow list: if true;
+      allow get: if isValidId(seasonId);
+      allow create, update: if isAdmin() && isValidId(seasonId) && isValidSeason(incoming());
+      allow delete: if isAdmin() && isValidId(seasonId);
+    }
+
+    match /teams/{teamId} {
+      allow list: if true;
+      allow get: if isValidId(teamId);
+      allow create, update: if isAdmin() && isValidId(teamId) && isValidTeam(incoming());
+      allow delete: if isAdmin() && isValidId(teamId);
+    }
+
+    match /drivers/{driverId} {
+      allow list: if true;
+      allow get: if isValidId(driverId);
+      allow create: if isAdmin() && isValidId(driverId) && isValidDriver(incoming());
+      allow update: if isValidId(driverId) && isValidDriver(incoming()) && (
+        isAdmin() ||
+        (
+          isVerified() &&
+          existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'number', 'countryCode', 'countryName', 'helmetUrl', 'avatarUrl', 'displayImageMode', 'dna', 'strength', 'isBlankProfile', 'updatedAt'
+          ]) &&
+          (!('avatarUrl' in incoming()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 150000)) &&
+          (!('helmetUrl' in incoming()) || (incoming().helmetUrl is string && incoming().helmetUrl.size() <= 150000)) &&
+          (!('displayImageMode' in incoming()) || incoming().displayImageMode in ['helmet', 'avatar'])
+        )
+      );
+      allow delete: if isAdmin() && isValidId(driverId);
+    }
+
+    match /races/{raceId} {
+      allow list: if true;
+      allow get: if isValidId(raceId);
+      allow create, update: if isValidId(raceId) && isValidRace(incoming()) && isAdminOrDirector();
+      allow delete: if isValidId(raceId) && isAdmin();
+    }
+
+    match /raceRegistrations/{regId} {
+      allow list: if true;
+      allow get: if isValidRegId(regId);
+      allow create: if isValidRegId(regId) &&
+        isValidRaceRegistration(incoming()) &&
+        incoming().id == regId && (
+          isAdmin() ||
+          (isTeamPrincipalFor(incoming().teamId) && incoming().registeredByRole == 'team_principal')
+        );
+      allow update: if isValidRegId(regId) &&
+        isValidRaceRegistration(incoming()) &&
+        incoming().id == regId && (
+          isAdmin() ||
+          (
+            isTeamPrincipalFor(existing().teamId) &&
+            incoming().teamId == existing().teamId &&
+            incoming().registeredByRole == 'team_principal'
+          )
+        );
+      allow delete: if isValidRegId(regId) && (
+        isAdmin() ||
+        isTeamPrincipalFor(existing().teamId)
+      );
+    }
+
+    match /finances/{txId} {
+      allow list: if true;
+      allow get: if isValidId(txId);
+      allow create, update: if isAdmin() && isValidId(txId) && isValidFinance(incoming());
+      allow delete: if isAdmin() && isValidId(txId);
+    }
+
+    match /loans/{loanId} {
+      allow list: if true;
+      allow get: if isValidId(loanId);
+      allow create, update: if isAdmin() && isValidId(loanId) && isValidLoan(incoming());
+      allow delete: if isAdmin() && isValidId(loanId);
+    }
+
+    match /penalties/{penaltyId} {
+      allow list: if true;
+      allow get: if isValidId(penaltyId);
+      allow create, update: if isValidId(penaltyId) && isValidPenalty(incoming()) && isAdminOrDirector();
+      allow delete: if isValidId(penaltyId) && isAdminOrDirector();
+    }
+
+    match /licenses/{licenseId} {
+      allow list: if true;
+      allow get: if isValidId(licenseId);
+      allow create, update: if isAdmin() && isValidId(licenseId) && isValidLicense(incoming());
+      allow delete: if isAdmin() && isValidId(licenseId);
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow create, update: if isAdmin() && settingId == 'league' && isValidLeagueSettings(incoming());
+    }
+
+    match /settingsHistory/{versionId} {
+      allow list: if true;
+      allow get: if isValidId(versionId);
+      allow create: if isAdmin() && isValidId(versionId) && isValidSettingsHistory(incoming());
+      allow update, delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Strict PII isolation
+    match /users/{userId}/private/{docId} {
+      allow get: if (isOwner(userId) || isAdmin()) && docId == 'info';
+      allow create, update: if (isOwner(userId) || isAdmin()) && docId == 'info' && isValidUserPrivate(incoming());
+    }
+
+    // Registered user accounts & RBAC (PII restricted to owner/admin, roles editable ONLY by admins)
+    match /userAccounts/{userId} {
+      allow list: if isAdmin();
+      allow get: if isValidRegId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidRegId(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == userId && (
+          isAdmin() ||
+          (
+            isBootstrappedAdmin() &&
+            isOwner(userId) &&
+            incoming().role == 'admin' &&
+            incoming().status == 'active'
+          ) ||
+          (
+            isVerified() &&
+            isOwner(userId) &&
+            incoming().role == 'visitor' &&
+            incoming().status == 'pending' &&
+            incoming().linkedDriverId == '' &&
+            incoming().linkedTeamId == ''
+          )
+        );
+      allow update: if isValidRegId(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            isVerified() &&
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'eaName', 'psnName', 'discordName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidRegId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+  }
+}

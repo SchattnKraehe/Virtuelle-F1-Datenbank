@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "Season": {
+      "title": "Season",
+      "description": "A Racehub racing season with a flexible number of divisions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "preview", "archived"] },
+        "divisionCount": { "type": "number" },
+        "divisionNames": { "type": "array" },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 300 },
+        "licenseSettled": { "type": "boolean" },
+        "licenseSettledAt": { "type": "string", "maxLength": 64 },
+        "licenseSettledCount": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "code", "name", "status", "divisionCount", "divisionNames", "startDate", "endDate"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "A constructor team with livery colors and configurable performance factor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "shortName": { "type": "string", "maxLength": 24 },
+        "color": { "type": "string", "maxLength": 16 },
+        "secondaryColor": { "type": "string", "maxLength": 16 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "baseBudget": { "type": "number" },
+        "performanceFactor": { "type": "number" },
+        "principal": { "type": "string", "maxLength": 80 },
+        "principalUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "shortName", "color", "secondaryColor", "countryCode", "baseBudget", "performanceFactor"]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Public sporting profile of a sim-racing driver without private PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "number": { "type": "number" },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "countryName": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["Teamfahrer", "Free Agent", "Nicht verfügbar"] },
+        "seasonRole": { "type": "string", "enum": ["Stammfahrer", "Ersatzfahrer", "Nicht verfügbar"] },
+        "teamId": { "type": "string", "maxLength": 64 },
+        "division": { "type": "number" },
+        "helmetUrl": { "type": "string", "maxLength": 150000 },
+        "avatarUrl": { "type": "string", "maxLength": 150000 },
+        "displayImageMode": { "type": "string", "enum": ["helmet", "avatar"] },
+        "isBlankProfile": { "type": "boolean" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "marketValue": { "type": "number" },
+        "baseOvr": { "type": "number" },
+        "pace": { "type": "number" },
+        "consistency": { "type": "number" },
+        "racecraft": { "type": "number" },
+        "experience": { "type": "number" },
+        "careerPhase": { "type": "string", "maxLength": 40 },
+        "dna": { "type": "string", "maxLength": 80 },
+        "strength": { "type": "string", "maxLength": 80 },
+        "balance": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "number", "countryCode", "status", "division", "isBlankProfile", "marketValue", "baseOvr", "pace", "consistency", "racecraft", "experience", "balance"]
+    },
+    "Race": {
+      "title": "Race",
+      "description": "Race event including results and immutable performance calculation snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "round": { "type": "number" },
+        "name": { "type": "string", "maxLength": 80 },
+        "track": { "type": "string", "maxLength": 80 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "date": { "type": "string", "maxLength": 32 },
+        "time": { "type": "string", "maxLength": 16 },
+        "laps": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "status": { "type": "string", "enum": ["upcoming", "completed"] },
+        "division": { "type": "number" },
+        "weather": { "type": "string", "maxLength": 40 },
+        "registrationDeadline": { "type": "string", "maxLength": 32 },
+        "dotdDriverId": { "type": "string", "maxLength": 64 },
+        "fastestLapDriverId": { "type": "string", "maxLength": 64 },
+        "trackImageUrl": { "type": "string", "maxLength": 300 },
+        "results": { "type": "array" },
+        "settingsSnapshot": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "seasonId", "round", "name", "track", "countryCode", "date", "status", "division", "results"]
+    },
+    "FinanceTransaction": {
+      "title": "FinanceTransaction",
+      "description": "Driver financial ledger entry (salary, sponsor, bonus, license, loan, fine).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["Gehalt", "Sponsor", "Punkte-Prämie", "Lizenzkosten", "Leihvertrag", "Strafe", "Gebühr"] },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 160 },
+        "date": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "driverId", "seasonId", "category", "amount", "description", "date"]
+    },
+    "DriverLoan": {
+      "title": "DriverLoan",
+      "description": "Temporary driver loan contract between teams.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromTeamId": { "type": "string", "maxLength": 64 },
+        "toTeamId": { "type": "string", "maxLength": 64 },
+        "racesCount": { "type": "number" },
+        "startRound": { "type": "number" },
+        "fee": { "type": "number" },
+        "status": { "type": "string", "enum": ["Aktiv", "Abgeschlossen", "Geplant"] },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "seasonId", "driverId", "fromTeamId", "toTeamId", "racesCount", "startRound", "fee", "status"]
+    },
+    "Penalty": {
+      "title": "Penalty",
+      "description": "Steward penalty issued to a driver.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "raceId": { "type": "string", "maxLength": 64 },
+        "driverId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "division": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 200 },
+        "timePenaltySec": { "type": "number" },
+        "penaltyPoints": { "type": "number" },
+        "gridDrop": { "type": "number" },
+        "fineAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Bestätigt", "In Prüfung", "Aufgehoben"] },
+        "date": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "seasonId", "driverId", "division", "reason", "timePenaltySec", "penaltyPoints", "gridDrop", "fineAmount", "status", "date"]
+    },
+    "License": {
+      "title": "License",
+      "description": "Driver racing license tier and penalty points.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tier": { "type": "string", "enum": ["Superlizenz A", "Lizenz B", "Rookie C", "Gesperrt"] },
+        "penaltyPoints": { "type": "number" },
+        "cost": { "type": "number" },
+        "status": { "type": "string", "enum": ["Aktiv", "Verwarnung", "Entzogen"] },
+        "validUntil": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "seasonId", "driverId", "tier", "penaltyPoints", "cost", "status", "validUntil"]
+    },
+    "LeagueSettings": {
+      "title": "LeagueSettings",
+      "description": "Active league configuration including realistic performance toggle and versioned team factors.",
+      "type": "object",
+      "properties": {
+        "leagueName": { "type": "string", "maxLength": 60 },
+        "realisticPerformance": { "type": "boolean" },
+        "settingsVersion": { "type": "number" },
+        "teamFactors": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["leagueName", "realisticPerformance", "settingsVersion", "teamFactors"]
+    },
+    "SettingsHistoryEntry": {
+      "title": "SettingsHistoryEntry",
+      "description": "Immutable snapshot record created whenever realistic performance or team factors change.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "realisticPerformance": { "type": "boolean" },
+        "teamFactors": { "type": "object" },
+        "note": { "type": "string", "maxLength": 200 },
+        "changedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "version", "realisticPerformance", "teamFactors", "note", "changedAt"]
+    },
+    "RaceRegistration": {
+      "title": "RaceRegistration",
+      "description": "Driver check-in/registration for an upcoming race submitted by a team principal or admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "raceId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "division": { "type": "number" },
+        "teamId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isLoan": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Angemeldet", "Abgemeldet"] },
+        "isLate": { "type": "boolean" },
+        "paymentAmount": { "type": "number" },
+        "registeredByRole": { "type": "string", "enum": ["team_principal", "admin"] },
+        "registeredByName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "raceId", "seasonId", "division", "teamId", "driverId", "isLoan", "status", "registeredByRole", "registeredByName", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private user account info strictly isolated per owner/admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "linkedDriverId": { "type": "string", "maxLength": 64 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["email"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Registered user account with admin-assigned role and optional driver/team linkage.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["visitor", "driver", "team_principal", "league_director", "admin"] },
+        "status": { "type": "string", "enum": ["pending", "active"] },
+        "linkedDriverId": { "type": "string", "maxLength": 64 },
+        "linkedTeamId": { "type": "string", "maxLength": 64 },
+        "eaName": { "type": "string", "maxLength": 64 },
+        "psnName": { "type": "string", "maxLength": 64 },
+        "discordName": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "linkedDriverId", "linkedTeamId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/seasons/{seasonId}": { "schema": "Season", "description": "League seasons with flexible division counts." },
+    "/teams/{teamId}": { "schema": "Team", "description": "Teams and performance factors." },
+    "/drivers/{driverId}": { "schema": "Driver", "description": "Public driver profiles and ratings." },
+    "/races/{raceId}": { "schema": "Race", "description": "Race calendar, results, and immutable performance snapshots." },
+    "/raceRegistrations/{regId}": { "schema": "RaceRegistration", "description": "Driver race registrations managed by team principals or admins." },
+    "/finances/{txId}": { "schema": "FinanceTransaction", "description": "Driver financial transaction ledger." },
+    "/loans/{loanId}": { "schema": "DriverLoan", "description": "Driver loan contracts between teams." },
+    "/penalties/{penaltyId}": { "schema": "Penalty", "description": "Steward penalties per race." },
+    "/licenses/{licenseId}": { "schema": "License", "description": "Driver super licenses." },
+    "/settings/league": { "schema": "LeagueSettings", "description": "Current active league settings." },
+    "/settingsHistory/{versionId}": { "schema": "SettingsHistoryEntry", "description": "Immutable changelog of realistic performance settings." },
+    "/users/{userId}/private/info": { "schema": "UserPrivateInfo", "description": "Isolated private user account mapping." },
+    "/userAccounts/{userId}": { "schema": "UserAccount", "description": "Registered user accounts with PII restricted to owner/admin and roles editable only by admins." }
+  }
+}

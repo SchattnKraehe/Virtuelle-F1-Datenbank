@@ -1,0 +1,3079 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  setDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  ADMIN_EMAIL,
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  signInWithGoogle,
+  signOutUser,
+  testFirestoreConnection,
+} from '../lib/firebase';
+import {
+  DEFAULT_LEAGUE_LOGO_URL,
+  DEFAULT_RACE_ORG,
+  INITIAL_DRIVERS,
+  INITIAL_FINANCES,
+  INITIAL_LICENSES,
+  INITIAL_LOANS,
+  INITIAL_PENALTIES,
+  INITIAL_RACE_REGISTRATIONS,
+  INITIAL_RACES,
+  INITIAL_SEASONS,
+  INITIAL_SETTINGS,
+  INITIAL_SETTINGS_HISTORY,
+  INITIAL_TEAMS,
+} from '../lib/seedData';
+import { applyS03RosterMigration } from '../lib/s03RosterMigration';
+import {
+  calculateRacePerformance,
+  computeDiv2AdjustedMarketValues,
+  getPointsForPosition,
+  getTeamDivisionDrivers,
+  isPastRegistrationDeadline,
+  MARKET_VALUE_MAX,
+  MARKET_VALUE_MIN,
+  MAX_DRIVERS_PER_TEAM_PER_DIVISION,
+  rescaleMarketValues,
+} from '../lib/calculations';
+import {
+  Driver,
+  DriverLoan,
+  DriverSeasonRole,
+  FinanceTransaction,
+  LeagueSettings,
+  License,
+  NavRoute,
+  Penalty,
+  Race,
+  RaceOrganizationInfo,
+  RaceRegistration,
+  RaceResultEntry,
+  RaceWeather,
+  Season,
+  SettingsHistoryEntry,
+  SettingsSnapshot,
+  Team,
+  UserAccount,
+  UserRole,
+} from '../lib/types';
+
+const STORAGE_KEY = 'racehub_state_v25';
+
+function normalizeSettings(raw?: LeagueSettings): LeagueSettings {
+  if (!raw) return INITIAL_SETTINGS;
+  return {
+    ...INITIAL_SETTINGS,
+    ...raw,
+    logoUrl: raw.logoUrl === undefined ? DEFAULT_LEAGUE_LOGO_URL : raw.logoUrl,
+    defaultRaceOrg: {
+      ...DEFAULT_RACE_ORG,
+      ...(raw.defaultRaceOrg ?? {}),
+    },
+  };
+}
+
+function mergeTeamCarImages(list: Team[]): Team[] {
+  return list.map((t) => {
+    const seed = INITIAL_TEAMS.find((it) => it.id === t.id);
+    return {
+      ...t,
+      balance: t.balance ?? seed?.balance,
+      carImageUrl: t.carImageUrl || seed?.carImageUrl,
+      carSideImageUrl: t.carSideImageUrl || seed?.carSideImageUrl,
+    };
+  });
+}
+
+interface ToastMessage {
+  id: string;
+  text: string;
+  tone: 'cyan' | 'gold' | 'red';
+}
+
+interface StoredLeagueState {
+  seasons: Season[];
+  teams: Team[];
+  drivers: Driver[];
+  races: Race[];
+  raceRegistrations: RaceRegistration[];
+  finances: FinanceTransaction[];
+  loans: DriverLoan[];
+  penalties: Penalty[];
+  licenses: License[];
+  settings: LeagueSettings;
+  settingsHistory: SettingsHistoryEntry[];
+}
+
+function mergeById<T extends { id: string }>(baseList: T[], overrideList: T[]): T[] {
+  const map = new Map<string, T>();
+  baseList.forEach((item) => map.set(item.id, item));
+  overrideList.forEach((item) => map.set(item.id, item));
+  return Array.from(map.values());
+}
+
+function getSeasonChronoKey(season: Season): number {
+  const code = typeof season?.code === 'string' ? season.code.trim() : '';
+  const m = code.match(/^(\d{1,2})\s*[/\-.\s]\s*(\d{2,4})$/);
+  if (m) {
+    const seq = Number(m[1]);
+    const rawYear = Number(m[2]);
+    const year = rawYear < 100 ? 2000 + rawYear : rawYear;
+    return year * 100 + seq;
+  }
+  const ts = typeof season?.startDate === 'string' ? Date.parse(season.startDate) : Number.NaN;
+  if (!Number.isNaN(ts)) return ts;
+  return 0;
+}
+
+/** Sort seasons strictly by age: oldest first (01/26 -> 02/26 -> 03/26 -> ...) */
+function sortSeasons(list: Season[]): Season[] {
+  return [...list].sort((a, b) => {
+    const keyDiff = getSeasonChronoKey(a) - getSeasonChronoKey(b);
+    if (keyDiff !== 0) return keyDiff;
+    const dateDiff = String(a?.startDate ?? '').localeCompare(String(b?.startDate ?? ''));
+    if (dateDiff !== 0) return dateDiff;
+    return String(a?.code ?? '').localeCompare(String(b?.code ?? ''));
+  });
+}
+
+const S03_ACTIVATION_CUTOFF = '2026-12-19T21:41:00Z';
+const S03_ACTIVATION_TS = '2026-12-19T21:42:00Z';
+
+function applySeasonStatusMigration(list: Season[]): { seasons: Season[]; changed: Season[] } {
+  const changed: Season[] = [];
+  const next = list.map((s) => {
+    const isPreCutoff = !s.updatedAt || s.updatedAt < S03_ACTIVATION_CUTOFF;
+    if (s.id === 's03-26' && s.status === 'preview' && isPreCutoff) {
+      const desc =
+        !s.description || s.description.toLowerCase().includes('vorschau')
+          ? 'Aktive Ein-Divisions-Meisterschaft als Gesamtwertung.'
+          : s.description;
+      const updated: Season = {
+        ...s,
+        status: 'active',
+        description: desc,
+        updatedAt: S03_ACTIVATION_TS,
+      };
+      changed.push(updated);
+      return updated;
+    }
+    if (s.id === 's02-26' && s.status === 'active' && isPreCutoff) {
+      const desc =
+        !s.description || s.description.toLowerCase().includes('aktive')
+          ? 'Abgeschlossene DoG-Meisterschaft mit 2 getrennten Divisionen (Top-15 Punkte).'
+          : s.description;
+      const updated: Season = {
+        ...s,
+        status: 'archived',
+        description: desc,
+        updatedAt: S03_ACTIVATION_TS,
+      };
+      changed.push(updated);
+      return updated;
+    }
+    return s;
+  });
+  return { seasons: sortSeasons(next), changed };
+}
+
+function pickDefaultSeasonId(list: Season[]): string {
+  const sorted = sortSeasons(list);
+  // Prefer the newest active season, then s02-26, then the newest season overall
+  const activeSeasons = sorted.filter((s) => s.status === 'active');
+  if (activeSeasons.length > 0) {
+    return activeSeasons[activeSeasons.length - 1].id;
+  }
+  return (
+    sorted.find((s) => s.id === 's02-26')?.id ??
+    sorted[sorted.length - 1]?.id ??
+    's02-26'
+  );
+}
+
+const COMPLETED_S02_SEED_RACES: Race[] = INITIAL_RACES.filter(
+  (r) => r.seasonId === 's02-26' && r.status === 'completed'
+);
+
+const S02_SEED_PENALTIES: Penalty[] = INITIAL_PENALTIES.filter((p) => p.seasonId === 's02-26');
+
+function healHistoricalS02Licenses(list: License[]): License[] {
+  return list.map((lic) => {
+    if (lic.seasonId === 's02-26' && lic.status === 'Verwarnung' && lic.onlyTeamPoints) {
+      const isTaikudo = lic.driverId === 'd-taikudo';
+      return {
+        ...lic,
+        onlyTeamPoints: isTaikudo,
+        feePaid: !isTaikudo,
+        status: isTaikudo ? 'Entzogen' : 'Aktiv',
+      };
+    }
+    return lic;
+  });
+}
+
+function getDefaultState(): StoredLeagueState {
+  return {
+    seasons: sortSeasons(INITIAL_SEASONS),
+    teams: INITIAL_TEAMS,
+    drivers: applyS03RosterMigration(INITIAL_DRIVERS).drivers,
+    races: INITIAL_RACES,
+    raceRegistrations: INITIAL_RACE_REGISTRATIONS,
+    finances: INITIAL_FINANCES,
+    loans: INITIAL_LOANS,
+    penalties: INITIAL_PENALTIES,
+    licenses: INITIAL_LICENSES,
+    settings: INITIAL_SETTINGS,
+    settingsHistory: INITIAL_SETTINGS_HISTORY,
+  };
+}
+
+function loadLocalState(): StoredLeagueState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return getDefaultState();
+    const parsed = JSON.parse(raw) as Partial<StoredLeagueState>;
+    if (!parsed.seasons?.length || !parsed.drivers?.length || !parsed.teams?.length) {
+      return getDefaultState();
+    }
+    return {
+      seasons: applySeasonStatusMigration(mergeById(INITIAL_SEASONS, parsed.seasons)).seasons,
+      teams: mergeTeamCarImages(mergeById(INITIAL_TEAMS, parsed.teams)),
+      drivers: applyS03RosterMigration(mergeById(INITIAL_DRIVERS, parsed.drivers)).drivers,
+      races: mergeById(COMPLETED_S02_SEED_RACES, parsed.races ?? INITIAL_RACES),
+      raceRegistrations: parsed.raceRegistrations ?? INITIAL_RACE_REGISTRATIONS,
+      finances: mergeById(INITIAL_FINANCES, parsed.finances ?? []),
+      loans: parsed.loans ?? INITIAL_LOANS,
+      penalties: mergeById(S02_SEED_PENALTIES, parsed.penalties ?? INITIAL_PENALTIES),
+      licenses: healHistoricalS02Licenses(mergeById(INITIAL_LICENSES, parsed.licenses ?? [])),
+      settings: normalizeSettings(parsed.settings),
+      settingsHistory: parsed.settingsHistory ?? INITIAL_SETTINGS_HISTORY,
+    };
+  } catch {
+    return getDefaultState();
+  }
+}
+
+export interface RaceDraftInput {
+  id?: string;
+  seasonId: string;
+  round: number;
+  name: string;
+  track: string;
+  countryCode: string;
+  date: string;
+  time?: string;
+  laps: number;
+  distanceKm: number;
+  status: 'upcoming' | 'completed';
+  division: number;
+  weather?: RaceWeather | string;
+  registrationDeadline?: string;
+  dotdDriverId?: string;
+  fastestLapDriverId?: string;
+  cleanestDriverId?: string;
+  rawResults: Array<{
+    driverId: string;
+    teamId: string;
+    gridPos: number;
+    finishPos: number;
+    dnf: boolean;
+    dsq: boolean;
+    fastestLap: boolean;
+    dotd: boolean;
+    cleanestDriver?: boolean;
+    timeGap: string;
+    penaltySec: number;
+  }>;
+}
+
+export interface CalendarRaceSeed {
+  round: number;
+  name: string;
+  track: string;
+  countryCode: string;
+  date: string;
+  time: string;
+  laps: number;
+  distanceKm: number;
+  weather: RaceWeather;
+  registrationDeadline?: string;
+}
+
+interface LeagueContextValue {
+  // Navigation & Season
+  route: NavRoute;
+  setRoute: (route: NavRoute) => void;
+  selectedDriverId: string | null;
+  openDriverProfile: (driverId: string) => void;
+  closeDriverProfile: () => void;
+  activeSeasonId: string;
+  setActiveSeasonId: (seasonId: string) => void;
+  activeSeason: Season;
+  hasMultipleDivisions: boolean;
+  selectedDivision: 'all' | number;
+  setSelectedDivision: (div: 'all' | number) => void;
+
+  // Data
+  seasons: Season[];
+  teams: Team[];
+  drivers: Driver[];
+  races: Race[];
+  raceRegistrations: RaceRegistration[];
+  finances: FinanceTransaction[];
+  loans: DriverLoan[];
+  penalties: Penalty[];
+  licenses: License[];
+  settings: LeagueSettings;
+  settingsHistory: SettingsHistoryEntry[];
+  cloudConnected: boolean;
+  cloudSynced: boolean;
+
+  // Auth & Roles
+  authReady: boolean;
+  user: User | null;
+  isCloudAdmin: boolean;
+  role: UserRole;
+  activeDriverId: string | null;
+  activeTeamId: string | null;
+  isAdminMode: boolean;
+  isLeagueDirector: boolean;
+  canManageRacesAndPenalties: boolean;
+  canEditDriver: (driver: Driver) => boolean;
+  canManageTeam: (teamId: string) => boolean;
+  getEligibleDriversForTeam: (
+    teamId: string,
+    seasonId?: string
+  ) => Array<{ driver: Driver; isLoan: boolean; fromTeamName?: string }>;
+  loginModalOpen: boolean;
+  setLoginModalOpen: (open: boolean) => void;
+  toggleAdminMode: () => void;
+  setDemoRole: (role: UserRole, driverId?: string, teamId?: string) => void;
+  loginWithGoogle: () => Promise<void>;
+  logout: () => Promise<void>;
+
+  // Admin / Driver / Teamchef Mutations
+  upsertSeason: (season: Season) => Promise<void>;
+  deleteSeason: (seasonId: string) => Promise<void>;
+  upsertTeam: (team: Team) => Promise<void>;
+  upsertDriver: (driver: Driver) => Promise<void>;
+  saveRace: (draft: RaceDraftInput) => Promise<void>;
+  createCalendarRaces: (params: {
+    seasonId: string;
+    divisions: number[];
+    items: CalendarRaceSeed[];
+    replaceExistingUpcoming: boolean;
+  }) => Promise<void>;
+  updateRaceWeather: (raceId: string, weather: RaceWeather) => Promise<void>;
+  updateRaceDeadline: (raceId: string, registrationDeadline: string) => Promise<void>;
+  updateRaceOrganization: (
+    raceId: string,
+    org: RaceOrganizationInfo,
+    saveAsDefault?: boolean
+  ) => Promise<void>;
+  deleteRace: (raceId: string) => Promise<void>;
+  setRaceRegistration: (params: {
+    race: Race;
+    teamId: string;
+    driverId: string;
+    isLoan: boolean;
+    status: 'Angemeldet' | 'Abgemeldet';
+    paymentAmount?: number;
+  }) => Promise<void>;
+  loanAndRegisterDriver: (params: {
+    race: Race;
+    toTeamId: string;
+    driverId: string;
+    racesCount: number;
+    paymentAmount: number;
+  }) => Promise<void>;
+  addTransaction: (tx: Omit<FinanceTransaction, 'id' | 'createdAt'>) => Promise<void>;
+  upsertLoan: (loan: DriverLoan) => Promise<void>;
+  applySeasonCarryover: (keepDriverIds: string[], seasonId: string) => Promise<void>;
+  reactivateDriver: (driverId: string) => Promise<void>;
+  adjustDiv2MarketValuesTo75Pct: () => Promise<void>;
+  rescaleMarketValuesToSpan: () => Promise<void>;
+  upsertPenalty: (penalty: Penalty) => Promise<void>;
+  deletePenalty: (penaltyId: string) => Promise<void>;
+  upsertLicense: (license: License) => Promise<void>;
+  settleSeasonEndLicenses: (
+    seasonId: string,
+    roleSelection?: Record<string, DriverSeasonRole>
+  ) => Promise<boolean>;
+  revertSeasonLicenseBookings: (
+    seasonId?: string | 'ALL'
+  ) => Promise<{ revertedCount: number; refundedTotal: number }>;
+  chargeSingleDriverLicense: (
+    driverId: string,
+    seasonId: string,
+    roleOverride?: 'Stammfahrer' | 'Ersatzfahrer'
+  ) => Promise<boolean>;
+  hasPaidLicenseForSeason: (driverId: string, seasonId: string) => boolean;
+  toggleDriverLicense: (driverId: string, seasonId: string) => Promise<void>;
+  updateLeagueIdentity: (leagueName: string, logoUrl: string) => Promise<void>;
+  updateRealisticSettings: (
+    realisticPerformance: boolean,
+    teamFactors: Record<string, number>,
+    note: string
+  ) => Promise<void>;
+  seedCloudDatabase: () => Promise<void>;
+  resetDemoData: () => void;
+
+  // User Accounts & Role Management (Admin)
+  userAccounts: UserAccount[];
+  currentUserAccount: UserAccount | null;
+  pendingUsersCount: number;
+  refreshUserAccounts: () => Promise<void>;
+  assignUserRole: (params: {
+    uid: string;
+    role: UserRole;
+    linkedDriverId?: string;
+    linkedTeamId?: string;
+  }) => Promise<void>;
+  deleteUserAccount: (uid: string) => Promise<void>;
+  updateOwnProfileIds: (ids: {
+    eaName: string;
+    psnName: string;
+    discordName: string;
+  }) => Promise<void>;
+
+  // Toast Feedback
+  toasts: ToastMessage[];
+  pushToast: (text: string, tone?: 'cyan' | 'gold' | 'red') => void;
+  dismissToast: (id: string) => void;
+}
+
+const LeagueContext = createContext<LeagueContextValue | null>(null);
+
+export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initial = useMemo(() => loadLocalState(), []);
+
+  const [seasons, setSeasons] = useState<Season[]>(initial.seasons);
+  const [teams, setTeams] = useState<Team[]>(initial.teams);
+  const [drivers, setDrivers] = useState<Driver[]>(initial.drivers);
+  const [races, setRaces] = useState<Race[]>(initial.races);
+  const [raceRegistrations, setRaceRegistrations] = useState<RaceRegistration[]>(
+    initial.raceRegistrations
+  );
+  const [finances, setFinances] = useState<FinanceTransaction[]>(initial.finances);
+  const [loans, setLoans] = useState<DriverLoan[]>(initial.loans);
+  const [penalties, setPenalties] = useState<Penalty[]>(initial.penalties);
+  const [licenses, setLicenses] = useState<License[]>(initial.licenses);
+  const [settings, setSettings] = useState<LeagueSettings>(initial.settings);
+  const [settingsHistory, setSettingsHistory] = useState<SettingsHistoryEntry[]>(initial.settingsHistory);
+
+  const [route, setRouteRaw] = useState<NavRoute>('dashboard');
+  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
+  const [activeSeasonId, setActiveSeasonIdRaw] = useState<string>(() =>
+    pickDefaultSeasonId(initial.seasons)
+  );
+  const [selectedDivision, setSelectedDivision] = useState<'all' | number>('all');
+
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [role, setRole] = useState<UserRole>('visitor');
+  const [activeDriverId, setActiveDriverId] = useState<string | null>(null);
+  const [activeTeamId, setActiveTeamId] = useState<string | null>(null);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+
+  const [cloudConnected, setCloudConnected] = useState(false);
+  const [cloudSynced, setCloudSynced] = useState(false);
+  const [userAccounts, setUserAccounts] = useState<UserAccount[]>([]);
+  const [currentUserAccount, setCurrentUserAccount] = useState<UserAccount | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const pendingSeasonCloudSyncRef = useRef<Season[]>([]);
+  const didSyncSeasonMigrationRef = useRef(false);
+  const pendingDriverCloudSyncRef = useRef<Driver[]>([]);
+  const pendingDriverRemovalsCloudSyncRef = useRef<string[]>([]);
+  const didSyncDriverMigrationRef = useRef(false);
+
+  const pushToast = useCallback((text: string, tone: 'cyan' | 'gold' | 'red' = 'cyan') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Persist local mirror so demo edits survive refreshes
+  useEffect(() => {
+    try {
+      const payload: StoredLeagueState = {
+        seasons,
+        teams,
+        drivers,
+        races,
+        raceRegistrations,
+        finances,
+        loans,
+        penalties,
+        licenses,
+        settings,
+        settingsHistory,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [seasons, teams, drivers, races, raceRegistrations, finances, loans, penalties, licenses, settings, settingsHistory]);
+
+  // Helper: sync a Firebase Auth user with their Firestore /userAccounts/{uid} record
+  const syncUserAccountFromAuth = useCallback(async (fbUser: User) => {
+    const isBootstrap = Boolean(fbUser.emailVerified && fbUser.email === ADMIN_EMAIL);
+    try {
+      const ref = doc(db, 'userAccounts', fbUser.uid);
+      const snap = await getDoc(ref);
+      const now = new Date().toISOString();
+      if (snap.exists()) {
+        const acc = snap.data() as UserAccount;
+        setCurrentUserAccount(acc);
+        setRole(isBootstrap ? 'admin' : acc.role);
+        setActiveDriverId(acc.role === 'driver' && acc.linkedDriverId ? acc.linkedDriverId : null);
+        setActiveTeamId(acc.role === 'team_principal' && acc.linkedTeamId ? acc.linkedTeamId : null);
+        return acc;
+      }
+      if (!fbUser.emailVerified) {
+        setRole('visitor');
+        return null;
+      }
+      const newAccount: UserAccount = {
+        uid: fbUser.uid,
+        email: (fbUser.email ?? '').slice(0, 160),
+        displayName: (fbUser.displayName ?? fbUser.email?.split('@')[0] ?? 'Benutzer').slice(0, 80),
+        role: isBootstrap ? 'admin' : 'visitor',
+        status: isBootstrap ? 'active' : 'pending',
+        linkedDriverId: '',
+        linkedTeamId: '',
+        eaName: '',
+        psnName: '',
+        discordName: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await setDoc(ref, newAccount);
+      setCurrentUserAccount(newAccount);
+      setRole(newAccount.role);
+      setActiveDriverId(null);
+      setActiveTeamId(null);
+      return newAccount;
+    } catch (err) {
+      console.warn('Could not sync userAccount from Firestore:', err);
+      if (isBootstrap) {
+        setRole('admin');
+      } else {
+        setRole('visitor');
+      }
+      return null;
+    }
+  }, []);
+
+  // Auth listener & initial cloud connectivity + public read sync
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      setUser(fbUser);
+      setAuthReady(true);
+      if (fbUser) {
+        void syncUserAccountFromAuth(fbUser);
+      } else {
+        setCurrentUserAccount(null);
+        setUserAccounts([]);
+      }
+    });
+
+    (async () => {
+      const online = await testFirestoreConnection();
+      setCloudConnected(online);
+      if (!online) return;
+      try {
+        const [seasonsSnap, settingsDoc] = await Promise.all([
+          getDocs(query(collection(db, 'seasons'), limit(25))),
+          getDoc(doc(db, 'settings', 'league')),
+        ]);
+        if (!seasonsSnap.empty) {
+          const [
+            teamsSnap,
+            driversSnap,
+            racesSnap,
+            regSnap,
+            finSnap,
+            loansSnap,
+            penSnap,
+            licSnap,
+            histSnap,
+          ] = await Promise.all([
+            getDocs(query(collection(db, 'teams'), limit(40))),
+            getDocs(query(collection(db, 'drivers'), limit(150))),
+            getDocs(query(collection(db, 'races'), limit(300))),
+            getDocs(query(collection(db, 'raceRegistrations'), limit(400))),
+            getDocs(query(collection(db, 'finances'), limit(500))),
+            getDocs(query(collection(db, 'loans'), limit(150))),
+            getDocs(query(collection(db, 'penalties'), limit(400))),
+            getDocs(query(collection(db, 'licenses'), limit(300))),
+            getDocs(query(collection(db, 'settingsHistory'), limit(50))),
+          ]);
+
+          const migratedSeasons = applySeasonStatusMigration(
+            mergeById(
+              INITIAL_SEASONS,
+              seasonsSnap.docs.map((d) => d.data() as Season)
+            )
+          );
+          const mergedSeasons = migratedSeasons.seasons;
+          if (migratedSeasons.changed.length > 0) {
+            pendingSeasonCloudSyncRef.current = migratedSeasons.changed;
+          }
+          setSeasons(mergedSeasons);
+          setActiveSeasonIdRaw((curr) =>
+            mergedSeasons.some((s) => s.id === curr) ? curr : pickDefaultSeasonId(mergedSeasons)
+          );
+
+          if (!teamsSnap.empty) {
+            setTeams(
+              mergeTeamCarImages(
+                mergeById(
+                  INITIAL_TEAMS,
+                  teamsSnap.docs.map((d) => d.data() as Team)
+                )
+              )
+            );
+          }
+          if (!driversSnap.empty) {
+            const migratedDrivers = applyS03RosterMigration(
+              mergeById(
+                INITIAL_DRIVERS,
+                driversSnap.docs.map((d) => d.data() as Driver)
+              )
+            );
+            if (migratedDrivers.changed.length > 0) {
+              pendingDriverCloudSyncRef.current = migratedDrivers.changed;
+            }
+            if (migratedDrivers.removedIds.length > 0) {
+              pendingDriverRemovalsCloudSyncRef.current = migratedDrivers.removedIds;
+            }
+            setDrivers(migratedDrivers.drivers);
+          }
+          if (!racesSnap.empty) {
+            setRaces(
+              mergeById(
+                COMPLETED_S02_SEED_RACES,
+                racesSnap.docs.map((d) => d.data() as Race)
+              )
+            );
+          }
+          if (!regSnap.empty) {
+            setRaceRegistrations(regSnap.docs.map((d) => d.data() as RaceRegistration));
+          }
+          if (!finSnap.empty) {
+            setFinances(
+              mergeById(
+                INITIAL_FINANCES,
+                finSnap.docs.map((d) => d.data() as FinanceTransaction)
+              )
+            );
+          }
+          if (!loansSnap.empty) setLoans(loansSnap.docs.map((d) => d.data() as DriverLoan));
+          if (!penSnap.empty) {
+            setPenalties(
+              mergeById(
+                S02_SEED_PENALTIES,
+                penSnap.docs.map((d) => d.data() as Penalty)
+              )
+            );
+          }
+          if (!licSnap.empty) {
+            setLicenses(
+              healHistoricalS02Licenses(
+                mergeById(
+                  INITIAL_LICENSES,
+                  licSnap.docs.map((d) => d.data() as License)
+                )
+              )
+            );
+          }
+          if (settingsDoc.exists()) setSettings(normalizeSettings(settingsDoc.data() as LeagueSettings));
+          if (!histSnap.empty) {
+            const sorted = histSnap.docs
+              .map((d) => d.data() as SettingsHistoryEntry)
+              .sort((a, b) => b.version - a.version);
+            setSettingsHistory(sorted);
+          }
+          setCloudSynced(true);
+        }
+      } catch (err) {
+        console.warn('Firestore initial public read skipped:', err);
+      }
+    })();
+
+    return unsubscribe;
+  }, [syncUserAccountFromAuth]);
+
+  const isCloudAdmin = Boolean(
+    user && user.emailVerified && (user.email === ADMIN_EMAIL || currentUserAccount?.role === 'admin')
+  );
+  const isCloudLeagueDirector = Boolean(
+    user &&
+      user.emailVerified &&
+      currentUserAccount?.role === 'league_director' &&
+      currentUserAccount?.status === 'active'
+  );
+  const isAdminMode = role === 'admin';
+  const isLeagueDirector = role === 'league_director';
+  const canManageRacesAndPenalties = isAdminMode || isLeagueDirector;
+  const pendingUsersCount = useMemo(
+    () => userAccounts.filter((u) => u.status === 'pending').length,
+    [userAccounts]
+  );
+
+  const refreshUserAccounts = useCallback(async () => {
+    if (!isCloudAdmin || !cloudConnected) return;
+    try {
+      const snap = await getDocs(query(collection(db, 'userAccounts'), limit(200)));
+      const list = snap.docs
+        .map((d) => d.data() as UserAccount)
+        .sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+          return b.createdAt.localeCompare(a.createdAt);
+        });
+      setUserAccounts(list);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'userAccounts');
+    }
+  }, [isCloudAdmin, cloudConnected]);
+
+  useEffect(() => {
+    if (isCloudAdmin && cloudConnected) {
+      void refreshUserAccounts();
+    }
+  }, [isCloudAdmin, cloudConnected, refreshUserAccounts]);
+
+  // Persist one-time season status migration (03/26 -> active, 02/26 -> archived) to Firestore when admin is signed in
+  useEffect(() => {
+    if (!isCloudAdmin || !cloudConnected || !cloudSynced) return;
+    if (didSyncSeasonMigrationRef.current) return;
+    const toPersist = pendingSeasonCloudSyncRef.current;
+    if (toPersist.length === 0) return;
+    didSyncSeasonMigrationRef.current = true;
+    pendingSeasonCloudSyncRef.current = [];
+    void (async () => {
+      for (const s of toPersist) {
+        try {
+          await setDoc(doc(db, 'seasons', s.id), s);
+        } catch (err) {
+          console.warn('Season status migration sync skipped:', err);
+        }
+      }
+    })();
+  }, [isCloudAdmin, cloudConnected, cloudSynced]);
+
+  // Persist one-time Saison 03/26 driver roster, country & racing number migration to Firestore when admin is signed in
+  useEffect(() => {
+    if (!isCloudAdmin || !cloudConnected || !cloudSynced) return;
+    if (didSyncDriverMigrationRef.current) return;
+    const toPersist = pendingDriverCloudSyncRef.current;
+    const toRemove = pendingDriverRemovalsCloudSyncRef.current;
+    if (toPersist.length === 0 && toRemove.length === 0) return;
+    didSyncDriverMigrationRef.current = true;
+    pendingDriverCloudSyncRef.current = [];
+    pendingDriverRemovalsCloudSyncRef.current = [];
+    void (async () => {
+      try {
+        const CHUNK_SIZE = 300;
+        for (let i = 0; i < toPersist.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          toPersist.slice(i, i + CHUNK_SIZE).forEach((drv) => {
+            const clean = JSON.parse(JSON.stringify(drv)) as Driver;
+            batch.set(doc(db, 'drivers', clean.id), clean);
+          });
+          await batch.commit();
+        }
+        if (toRemove.length > 0) {
+          const delBatch = writeBatch(db);
+          toRemove.forEach((id) => delBatch.delete(doc(db, 'drivers', id)));
+          await delBatch.commit();
+        }
+      } catch (err) {
+        console.warn('S03 driver roster migration sync skipped:', err);
+      }
+    })();
+  }, [isCloudAdmin, cloudConnected, cloudSynced]);
+
+  const activeSeason = useMemo(() => {
+    return seasons.find((s) => s.id === activeSeasonId) ?? seasons[0] ?? INITIAL_SEASONS[0];
+  }, [seasons, activeSeasonId]);
+
+  const hasMultipleDivisions = activeSeason.divisionCount > 1;
+
+  const setActiveSeasonId = useCallback(
+    (seasonId: string) => {
+      setActiveSeasonIdRaw(seasonId);
+      setSelectedDivision('all');
+      setSelectedDriverId(null);
+      const nextSeason = seasons.find((s) => s.id === seasonId);
+      if (nextSeason) {
+        pushToast(
+          nextSeason.divisionCount > 1
+            ? `${nextSeason.name} geladen · ${nextSeason.divisionCount} Divisionen`
+            : `${nextSeason.name} geladen · Gesamtwertung`,
+          'cyan'
+        );
+      }
+    },
+    [seasons, pushToast]
+  );
+
+  const setRoute = useCallback((nextRoute: NavRoute) => {
+    setRouteRaw(nextRoute);
+    setSelectedDriverId(null);
+  }, []);
+
+  const openDriverProfile = useCallback((driverId: string) => {
+    setSelectedDriverId(driverId);
+    setRouteRaw('drivers');
+  }, []);
+
+  const closeDriverProfile = useCallback(() => {
+    setSelectedDriverId(null);
+  }, []);
+
+  const canEditDriver = useCallback(
+    (driver: Driver) => {
+      if (role === 'admin') return true;
+      if (role === 'driver' && activeDriverId && driver.id === activeDriverId) return true;
+      if (user && driver.ownerUid && driver.ownerUid === user.uid) return true;
+      return false;
+    },
+    [role, activeDriverId, user]
+  );
+
+  const canManageTeam = useCallback(
+    (teamId: string) => {
+      if (role === 'admin') return true;
+      if (role === 'team_principal' && activeTeamId && activeTeamId === teamId) return true;
+      const team = teams.find((t) => t.id === teamId);
+      if (user && team?.principalUid && team.principalUid === user.uid) return true;
+      return false;
+    },
+    [role, activeTeamId, teams, user]
+  );
+
+  const getEligibleDriversForTeam = useCallback(
+    (teamId: string, seasonId?: string) => {
+      const targetSeason = seasonId ?? activeSeason.id;
+      const own = drivers
+        .filter((d) => !d.archived && d.teamId === teamId && d.status !== 'Nicht verfügbar')
+        .map((driver) => ({ driver, isLoan: false as const }));
+
+      const activeLoansToTeam = loans.filter(
+        (l) =>
+          l.seasonId === targetSeason &&
+          l.toTeamId === teamId &&
+          (l.status === 'Aktiv' || l.status === 'Geplant')
+      );
+
+      const loaned = activeLoansToTeam
+        .map((loan) => {
+          const driver = drivers.find((d) => !d.archived && d.id === loan.driverId);
+          if (!driver || own.some((o) => o.driver.id === driver.id)) return null;
+          const fromTeam = teams.find((t) => t.id === loan.fromTeamId);
+          return {
+            driver,
+            isLoan: true as const,
+            fromTeamName: fromTeam?.shortName ?? fromTeam?.name ?? 'Leihvertrag',
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      return [...own, ...loaned];
+    },
+    [drivers, loans, teams, activeSeason.id]
+  );
+
+  const toggleAdminMode = useCallback(() => {
+    if (role === 'admin') {
+      setRole('visitor');
+      pushToast('Ansichtsmodus: Besucher', 'cyan');
+    } else {
+      setRole('admin');
+      pushToast(
+        isCloudAdmin
+          ? 'Bearbeiten: Admin (Cloud-Speicherung aktiv)'
+          : 'Bearbeiten: Admin (Vorschau lokal aktiv)',
+        'gold'
+      );
+    }
+  }, [role, isCloudAdmin, pushToast]);
+
+  const setDemoRole = useCallback(
+    (nextRole: UserRole, driverId?: string, teamId?: string) => {
+      setRole(nextRole);
+      setActiveDriverId(nextRole === 'driver' ? driverId ?? drivers[0]?.id ?? null : null);
+      setActiveTeamId(nextRole === 'team_principal' ? teamId ?? teams[0]?.id ?? null : null);
+      if (nextRole === 'admin') {
+        pushToast('Admin-Modus aktiviert', 'gold');
+      } else if (nextRole === 'league_director') {
+        pushToast('Ligaleiter-Modus aktiv (Rennergebnisse & Strafen)', 'gold');
+      } else if (nextRole === 'team_principal') {
+        const tm = teams.find((t) => t.id === (teamId ?? teams[0]?.id));
+        pushToast(
+          `Teamchef-Modus: ${tm?.principal || 'Teamchef'} (${tm?.shortName ?? 'Team'})`,
+          'cyan'
+        );
+      } else if (nextRole === 'driver') {
+        const d = drivers.find((x) => x.id === (driverId ?? drivers[0]?.id));
+        pushToast(`Angemeldet als Fahrer: ${d?.name ?? 'Fahrer'}`, 'cyan');
+      } else {
+        pushToast('Besucher-Modus aktiv (nur Lesen)', 'cyan');
+      }
+    },
+    [drivers, teams, pushToast]
+  );
+
+  const loginWithGoogle = useCallback(async () => {
+    try {
+      const cred = await signInWithGoogle();
+      const account = await syncUserAccountFromAuth(cred.user);
+      await setDoc(
+        doc(db, 'users', cred.user.uid, 'private', 'info'),
+        {
+          email: cred.user.email ?? '',
+          displayName: cred.user.displayName ?? '',
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      ).catch(() => {});
+
+      if (account?.role === 'admin') {
+        pushToast('Als Admin über Google angemeldet', 'gold');
+      } else if (account?.status === 'pending') {
+        pushToast(
+          'Registriert! Der Admin weist dir nun deine Rolle zu. Du kannst im Profil optional EA/PSN/Discord angeben.',
+          'gold'
+        );
+      } else if (account?.role === 'league_director') {
+        pushToast('Als Ligaleiter angemeldet (Rennergebnisse & Strafen)', 'gold');
+      } else if (account?.role === 'team_principal') {
+        const tm = teams.find((t) => t.id === account.linkedTeamId);
+        pushToast(`Als Teamchef${tm ? ` von ${tm.name}` : ''} angemeldet`, 'cyan');
+      } else if (account?.role === 'driver') {
+        const drv = drivers.find((d) => d.id === account.linkedDriverId);
+        pushToast(`Willkommen, ${drv?.name ?? cred.user.displayName ?? 'Fahrer'}`, 'cyan');
+      } else {
+        pushToast(`Angemeldet als Besucher: ${cred.user.displayName ?? cred.user.email}`, 'cyan');
+      }
+      setLoginModalOpen(false);
+    } catch (err) {
+      pushToast('Google-Anmeldung wurde abgebrochen.', 'red');
+      console.error(err);
+    }
+  }, [syncUserAccountFromAuth, drivers, teams, pushToast]);
+
+  const logout = useCallback(async () => {
+    try {
+      await signOutUser();
+    } catch {
+      // ignore if not signed in
+    }
+    setRole('visitor');
+    setActiveDriverId(null);
+    setActiveTeamId(null);
+    pushToast('Erfolgreich abgemeldet', 'cyan');
+  }, [pushToast]);
+
+  // Strip `undefined` keys recursively before sending to Firestore (Firestore rejects undefined values)
+  const cleanFirestoreData = useCallback(<T,>(value: T): T => {
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) {
+      return value.map((item) => cleanFirestoreData(item)) as unknown as T;
+    }
+    const cleaned: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+      if (v !== undefined) {
+        cleaned[k] = cleanFirestoreData(v);
+      }
+    });
+    return cleaned as T;
+  }, []);
+
+  const commitFirestoreOps = useCallback(
+    async (
+      ops: Array<
+        | { type: 'set'; col: string; id: string; data: unknown }
+        | { type: 'delete'; col: string; id: string }
+      >,
+      opName: string
+    ) => {
+      if (!isCloudAdmin || !cloudConnected || ops.length === 0) return;
+      const CHUNK_SIZE = 350;
+      try {
+        for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+          const chunk = ops.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          chunk.forEach((op) => {
+            if (op.type === 'set') {
+              batch.set(doc(db, op.col, op.id), cleanFirestoreData(op.data) as Record<string, unknown>);
+            } else {
+              batch.delete(doc(db, op.col, op.id));
+            }
+          });
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, opName);
+      }
+    },
+    [isCloudAdmin, cloudConnected, cleanFirestoreData]
+  );
+
+  // Helper to optionally persist to Firestore if authenticated as verified Admin
+  const persistAdminDoc = useCallback(
+    async (col: string, id: string, data: unknown) => {
+      if (!isCloudAdmin || !cloudConnected) return;
+      try {
+        await setDoc(doc(db, col, id), cleanFirestoreData(data) as Record<string, unknown>);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `${col}/${id}`);
+      }
+    },
+    [isCloudAdmin, cloudConnected, cleanFirestoreData]
+  );
+
+  const removeAdminDoc = useCallback(
+    async (col: string, id: string) => {
+      if (!isCloudAdmin || !cloudConnected) return;
+      try {
+        await deleteDoc(doc(db, col, id));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `${col}/${id}`);
+      }
+    },
+    [isCloudAdmin, cloudConnected]
+  );
+
+  // Helper for collections editable by both Admin and Ligaleiter (races & penalties)
+  const persistDirectorOrAdminDoc = useCallback(
+    async (col: string, id: string, data: unknown) => {
+      if ((!isCloudAdmin && !isCloudLeagueDirector) || !cloudConnected) return;
+      try {
+        await setDoc(doc(db, col, id), cleanFirestoreData(data) as Record<string, unknown>);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `${col}/${id}`);
+      }
+    },
+    [isCloudAdmin, isCloudLeagueDirector, cloudConnected, cleanFirestoreData]
+  );
+
+  const removeDirectorOrAdminDoc = useCallback(
+    async (col: string, id: string) => {
+      if ((!isCloudAdmin && !isCloudLeagueDirector) || !cloudConnected) return;
+      try {
+        await deleteDoc(doc(db, col, id));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `${col}/${id}`);
+      }
+    },
+    [isCloudAdmin, isCloudLeagueDirector, cloudConnected]
+  );
+
+  const upsertSeason = useCallback(
+    async (season: Season) => {
+      const normalizedNames = Array.from({ length: season.divisionCount }, (_, i) => {
+        const existingName = season.divisionNames[i]?.trim();
+        if (existingName) return existingName;
+        return season.divisionCount === 1 ? 'Gesamtwertung' : `Division ${i + 1}`;
+      });
+      const normalizedPointValues: Record<string, number> = {};
+      const normalizedLicenseCosts: Record<string, number> = {};
+      for (let i = 1; i <= season.divisionCount; i += 1) {
+        const key = String(i);
+        const rawPt = season.pointValueByDivision?.[key];
+        normalizedPointValues[key] =
+          typeof rawPt === 'number' && Number.isFinite(rawPt) && rawPt >= 0 ? Math.round(rawPt) : 0;
+        const rawLic = season.licenseCostByDivision?.[key];
+        normalizedLicenseCosts[key] =
+          typeof rawLic === 'number' && Number.isFinite(rawLic) && rawLic >= 0
+            ? Math.round(rawLic)
+            : i === 1
+              ? 5000000
+              : 2500000;
+      }
+      const updated: Season = {
+        ...season,
+        divisionNames: normalizedNames,
+        pointValueByDivision: normalizedPointValues,
+        licenseCostByDivision: normalizedLicenseCosts,
+        updatedAt: new Date().toISOString(),
+      };
+      setSeasons((prev) => {
+        const exists = prev.some((s) => s.id === updated.id);
+        const next = exists
+          ? prev.map((s) => (s.id === updated.id ? updated : s))
+          : [...prev, updated];
+        return sortSeasons(next);
+      });
+      await persistAdminDoc('seasons', updated.id, updated);
+      pushToast(`Saison „${updated.name}“ (${updated.divisionCount} ${updated.divisionCount === 1 ? 'Division' : 'Divisionen'}) gespeichert`, 'gold');
+    },
+    [persistAdminDoc, pushToast]
+  );
+
+  const deleteSeason = useCallback(
+    async (seasonId: string) => {
+      if (seasons.length <= 1) {
+        pushToast('Mindestens eine Saison muss bestehen bleiben.', 'red');
+        return;
+      }
+      setSeasons((prev) => prev.filter((s) => s.id !== seasonId));
+      if (activeSeasonId === seasonId) {
+        const fallback = seasons.find((s) => s.id !== seasonId);
+        if (fallback) setActiveSeasonIdRaw(fallback.id);
+      }
+      await removeAdminDoc('seasons', seasonId);
+      pushToast('Saison entfernt', 'cyan');
+    },
+    [seasons, activeSeasonId, removeAdminDoc, pushToast]
+  );
+
+  const upsertTeam = useCallback(
+    async (team: Team) => {
+      const updated: Team = { ...team, updatedAt: new Date().toISOString() };
+      setTeams((prev) => {
+        const exists = prev.some((t) => t.id === updated.id);
+        return exists ? prev.map((t) => (t.id === updated.id ? updated : t)) : [...prev, updated];
+      });
+      await persistAdminDoc('teams', updated.id, updated);
+      pushToast(`Team „${updated.name}“ gespeichert`, 'cyan');
+    },
+    [persistAdminDoc, pushToast]
+  );
+
+  const upsertDriver = useCallback(
+    async (driver: Driver) => {
+      const normalizedTeamId = driver.status === 'Teamfahrer' ? driver.teamId : '';
+      const normalizedStatus =
+        driver.status === 'Teamfahrer' && !normalizedTeamId ? 'Free Agent' : driver.status;
+      if (normalizedStatus === 'Teamfahrer' && normalizedTeamId) {
+        const currentTeamDrivers = getTeamDivisionDrivers(
+          drivers,
+          normalizedTeamId,
+          driver.division,
+          driver.id
+        );
+        if (currentTeamDrivers.length >= MAX_DRIVERS_PER_TEAM_PER_DIVISION) {
+          const teamName = teams.find((t) => t.id === normalizedTeamId)?.name ?? normalizedTeamId;
+          pushToast(
+            `${teamName} hat in Division ${driver.division} bereits ${MAX_DRIVERS_PER_TEAM_PER_DIVISION} Fahrer (Maximum).`,
+            'red'
+          );
+          return;
+        }
+      }
+      const updated: Driver = {
+        ...driver,
+        teamId: normalizedTeamId,
+        status: normalizedStatus,
+        updatedAt: new Date().toISOString(),
+      };
+      setDrivers((prev) => {
+        const exists = prev.some((d) => d.id === updated.id);
+        return exists ? prev.map((d) => (d.id === updated.id ? updated : d)) : [...prev, updated];
+      });
+      if (isCloudAdmin && cloudConnected) {
+        await persistAdminDoc('drivers', updated.id, updated);
+      } else if (user && updated.ownerUid === user.uid && cloudConnected) {
+        try {
+          await setDoc(
+            doc(db, 'drivers', updated.id),
+            {
+              name: updated.name,
+              number: updated.number,
+              countryCode: updated.countryCode,
+              countryName: updated.countryName,
+              helmetUrl: updated.helmetUrl,
+              avatarUrl: updated.avatarUrl ?? '',
+              displayImageMode: updated.displayImageMode ?? 'helmet',
+              dna: updated.dna,
+              strength: updated.strength,
+              isBlankProfile: false,
+              updatedAt: updated.updatedAt,
+            },
+            { merge: true }
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `drivers/${updated.id}`);
+        }
+      }
+      pushToast(`Profil „${updated.name}“ aktualisiert`, 'cyan');
+    },
+    [drivers, teams, isCloudAdmin, cloudConnected, user, persistAdminDoc, pushToast]
+  );
+
+  const saveRace = useCallback(
+    async (draft: RaceDraftInput) => {
+      const raceId =
+        draft.id ||
+        `${draft.seasonId}-d${draft.division}-r${draft.round}-${Date.now().toString(36).slice(-4)}`;
+
+      // Existing completed race keeps its original immutable snapshot!
+      const existingRace = races.find((r) => r.id === raceId);
+      const snapshotToUse: SettingsSnapshot =
+        existingRace?.status === 'completed' && existingRace.settingsSnapshot
+          ? existingRace.settingsSnapshot
+          : {
+              version: settings.settingsVersion,
+              realisticPerformance: settings.realisticPerformance,
+              teamFactors: { ...settings.teamFactors },
+              capturedAt: new Date().toISOString(),
+            };
+
+      let finalResults: RaceResultEntry[] = [];
+      if (draft.status === 'completed') {
+        finalResults = draft.rawResults
+          .map((row) => {
+            const calc = calculateRacePerformance(row, snapshotToUse);
+            return {
+              ...row,
+              points: getPointsForPosition(row.finishPos, row.dnf, row.dsq, row.fastestLap),
+              performanceScore: calc.performanceScore,
+              rawPerformanceScore: calc.rawPerformanceScore,
+              carFactorUsed: calc.carFactorUsed,
+            };
+          })
+          .sort((a, b) => a.finishPos - b.finishPos);
+      }
+
+      const race: Race = {
+        id: raceId,
+        seasonId: draft.seasonId,
+        round: draft.round,
+        name: draft.name,
+        track: draft.track,
+        countryCode: draft.countryCode,
+        date: draft.date,
+        time: draft.time ?? '20:00',
+        laps: draft.laps,
+        distanceKm: draft.distanceKm,
+        status: draft.status,
+        division: draft.division,
+        weather: draft.weather ?? 'Trocken Rennen',
+        ...(draft.registrationDeadline ? { registrationDeadline: draft.registrationDeadline.slice(0, 32) } : {}),
+        dotdDriverId:
+          draft.dotdDriverId || finalResults.find((r) => r.dotd)?.driverId || finalResults[0]?.driverId,
+        fastestLapDriverId:
+          draft.fastestLapDriverId || finalResults.find((r) => r.fastestLap)?.driverId,
+        cleanestDriverId:
+          draft.cleanestDriverId || finalResults.find((r) => r.cleanestDriver)?.driverId,
+        results: finalResults,
+        settingsSnapshot: draft.status === 'completed' ? snapshotToUse : undefined,
+        updatedAt: new Date().toISOString(),
+      };
+
+      setRaces((prev) => {
+        const exists = prev.some((r) => r.id === race.id);
+        return exists ? prev.map((r) => (r.id === race.id ? race : r)) : [...prev, race];
+      });
+
+      // Automatically update driver market value trend & deduct point costs on newly completed races
+      if (draft.status === 'completed' && (!existingRace || existingRace.status !== 'completed')) {
+        const seasonObj = seasons.find((s) => s.id === draft.seasonId);
+        const pointCostRate =
+          seasonObj?.pointValueByDivision?.[String(draft.division)] ??
+          (draft.division === 1 ? 200000 : 100000);
+        const nowIso = new Date().toISOString();
+        const newPointCostTxs: FinanceTransaction[] = [];
+
+        setDrivers((prevDrivers) =>
+          prevDrivers.map((drv) => {
+            const res = finalResults.find((r) => r.driverId === drv.id);
+            if (!res) return drv;
+            const mvDelta = Math.round((res.performanceScore - 74) * 9000);
+            const nextVal = Math.max(MARKET_VALUE_MIN, Math.min(MARKET_VALUE_MAX, drv.marketValue + mvDelta));
+            const label = `R${draft.round}`;
+            const pointCost = pointCostRate > 0 && res.points > 0 ? res.points * pointCostRate : 0;
+            if (pointCost > 0) {
+              newPointCostTxs.push({
+                id: `tx-pt-${race.id}-${drv.id}`,
+                driverId: drv.id,
+                seasonId: draft.seasonId,
+                category: 'Gebühr',
+                amount: -pointCost,
+                description: `Punkte-Kosten R${draft.round} ${draft.name} (${res.points} Pkt. × ${pointCostRate.toLocaleString('de-DE')} €)`,
+                date: draft.date || nowIso.slice(0, 10),
+                createdAt: nowIso,
+              });
+            }
+            return {
+              ...drv,
+              marketValue: nextVal,
+              balance: drv.balance - pointCost,
+              marketHistory: [
+                ...drv.marketHistory.slice(-11),
+                { roundLabel: label, seasonId: draft.seasonId, value: nextVal, delta: mvDelta },
+              ],
+            };
+          })
+        );
+
+        if (newPointCostTxs.length > 0) {
+          setFinances((prev) => [...newPointCostTxs, ...prev]);
+          for (const tx of newPointCostTxs) {
+            await persistAdminDoc('finances', tx.id, tx);
+          }
+        }
+      }
+
+      await persistDirectorOrAdminDoc('races', race.id, race);
+      pushToast(
+        draft.status === 'completed'
+          ? `Rennen gespeichert · Snapshot v${snapshotToUse.version} (${snapshotToUse.realisticPerformance ? 'Realistisch: JA' : 'Realistisch: NEIN'})`
+          : `Rennen „${race.name}“ im Kalender angelegt`,
+        'gold'
+      );
+    },
+    [races, seasons, settings, persistAdminDoc, persistDirectorOrAdminDoc, pushToast]
+  );
+
+  const updateRaceWeather = useCallback(
+    async (raceId: string, weather: RaceWeather) => {
+      const target = races.find((r) => r.id === raceId);
+      if (!target) return;
+      const updated: Race = {
+        ...target,
+        weather,
+        updatedAt: new Date().toISOString(),
+      };
+      setRaces((prev) => prev.map((r) => (r.id === raceId ? updated : r)));
+      await persistDirectorOrAdminDoc('races', updated.id, updated);
+      pushToast(`Wetter für ${target.name} auf „${weather}“ gesetzt`, 'cyan');
+    },
+    [races, persistDirectorOrAdminDoc, pushToast]
+  );
+
+  const updateRaceDeadline = useCallback(
+    async (raceId: string, registrationDeadline: string) => {
+      const target = races.find((r) => r.id === raceId);
+      if (!target) return;
+      const cleanDeadline = registrationDeadline.trim().slice(0, 32);
+      const updated: Race = {
+        ...target,
+        registrationDeadline: cleanDeadline,
+        updatedAt: new Date().toISOString(),
+      };
+      setRaces((prev) => prev.map((r) => (r.id === raceId ? updated : r)));
+      await persistDirectorOrAdminDoc('races', updated.id, updated);
+      pushToast(
+        cleanDeadline
+          ? `An-/Abmeldeschluss für ${target.name} aktualisiert`
+          : `An-/Abmeldeschluss für ${target.name} entfernt`,
+        'cyan'
+      );
+    },
+    [races, persistDirectorOrAdminDoc, pushToast]
+  );
+
+  const updateRaceOrganization = useCallback(
+    async (raceId: string, org: RaceOrganizationInfo, saveAsDefault = false) => {
+      const sanitized: RaceOrganizationInfo = {
+        lobbyHost: org.lobbyHost.trim().slice(0, 80),
+        altHost: org.altHost.trim().slice(0, 80),
+        streamerName: org.streamerName.trim().slice(0, 80),
+        streamUrl: org.streamUrl.trim().slice(0, 140),
+        streamerEa: org.streamerEa.trim().slice(0, 64),
+        streamerPsn: org.streamerPsn.trim().slice(0, 64),
+        streamerNote: org.streamerNote.trim().slice(0, 160),
+      };
+      const now = new Date().toISOString();
+      const target = races.find((r) => r.id === raceId);
+      if (target) {
+        const updated: Race = {
+          ...target,
+          raceOrg: sanitized,
+          updatedAt: now,
+        };
+        setRaces((prev) => prev.map((r) => (r.id === raceId ? updated : r)));
+        await persistDirectorOrAdminDoc('races', updated.id, updated);
+      }
+      if (saveAsDefault) {
+        const nextSettings: LeagueSettings = {
+          ...settings,
+          defaultRaceOrg: sanitized,
+          updatedAt: now,
+        };
+        setSettings(nextSettings);
+        if (isCloudAdmin && cloudConnected) {
+          try {
+            await setDoc(doc(db, 'settings', 'league'), nextSettings);
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, 'settings/league');
+          }
+        }
+      }
+      pushToast(
+        saveAsDefault
+          ? 'Rennorganisation gespeichert & als Standard übernommen'
+          : 'Rennorganisation für dieses Rennen gespeichert',
+        'cyan'
+      );
+    },
+    [races, settings, isCloudAdmin, cloudConnected, persistDirectorOrAdminDoc, pushToast]
+  );
+
+  const createCalendarRaces = useCallback(
+    async ({
+      seasonId,
+      divisions,
+      items,
+      replaceExistingUpcoming,
+    }: {
+      seasonId: string;
+      divisions: number[];
+      items: CalendarRaceSeed[];
+      replaceExistingUpcoming: boolean;
+    }) => {
+      if (items.length === 0 || divisions.length === 0) return;
+
+      const divSet = new Set(divisions);
+      const nowIso = new Date().toISOString();
+      const batchTag = Date.now().toString(36).slice(-5);
+      const cleanSeasonSlug = seasonId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 18) || 's';
+
+      const upcomingToRemove = replaceExistingUpcoming
+        ? races.filter((r) => r.seasonId === seasonId && r.status === 'upcoming' && divSet.has(r.division))
+        : [];
+      const removeIdSet = new Set(upcomingToRemove.map((r) => r.id));
+
+      const maxCompletedRoundByDiv = new Map<number, number>();
+      races.forEach((r) => {
+        if (r.seasonId !== seasonId || !divSet.has(r.division)) return;
+        if (removeIdSet.has(r.id)) return;
+        const prevMax = maxCompletedRoundByDiv.get(r.division) ?? 0;
+        if (r.round > prevMax) maxCompletedRoundByDiv.set(r.division, r.round);
+      });
+
+      const createdRaces: Race[] = [];
+      for (const div of divisions) {
+        const baseRound = replaceExistingUpcoming
+          ? races
+              .filter((r) => r.seasonId === seasonId && r.division === div && r.status === 'completed')
+              .reduce((m, r) => Math.max(m, r.round), 0)
+          : maxCompletedRoundByDiv.get(div) ?? 0;
+
+        items.forEach((item, idx) => {
+          const roundNum = baseRound + idx + 1;
+          const id = `cal-${cleanSeasonSlug}-d${div}-r${roundNum}-${batchTag}${idx}`.slice(0, 64);
+          const race: Race = {
+            id,
+            seasonId,
+            round: roundNum,
+            name: item.name.slice(0, 80),
+            track: item.track.slice(0, 80),
+            countryCode: item.countryCode.toUpperCase().slice(0, 2) || 'DE',
+            date: item.date,
+            time: item.time || '20:00',
+            laps: item.laps,
+            distanceKm: item.distanceKm,
+            status: 'upcoming',
+            division: div,
+            weather: item.weather || 'Trocken Rennen',
+            ...(item.registrationDeadline ? { registrationDeadline: item.registrationDeadline.slice(0, 32) } : {}),
+            results: [],
+            updatedAt: nowIso,
+          };
+          createdRaces.push(race);
+        });
+      }
+
+      setRaces((prev) => [
+        ...prev.filter((r) => !removeIdSet.has(r.id)),
+        ...createdRaces,
+      ]);
+
+      for (const oldRace of upcomingToRemove) {
+        await removeAdminDoc('races', oldRace.id);
+      }
+      for (const race of createdRaces) {
+        await persistDirectorOrAdminDoc('races', race.id, race);
+      }
+
+      pushToast(
+        divisions.length > 1
+          ? `${items.length} Rennen (${createdRaces.length} Termine für ${divisions.length} Divisionen) im Rennkalender gespeichert`
+          : `${items.length} Rennen im Rennkalender gespeichert`,
+        'gold'
+      );
+    },
+    [races, removeAdminDoc, persistDirectorOrAdminDoc, pushToast]
+  );
+
+  const deleteRace = useCallback(
+    async (raceId: string) => {
+      setRaces((prev) => prev.filter((r) => r.id !== raceId));
+      await removeAdminDoc('races', raceId);
+      pushToast('Rennen gelöscht', 'cyan');
+    },
+    [removeAdminDoc, pushToast]
+  );
+
+  const setRaceRegistration = useCallback(
+    async ({
+      race,
+      teamId,
+      driverId,
+      isLoan,
+      status,
+      paymentAmount = 0,
+    }: {
+      race: Race;
+      teamId: string;
+      driverId: string;
+      isLoan: boolean;
+      status: 'Angemeldet' | 'Abgemeldet';
+      paymentAmount?: number;
+    }) => {
+      if (!canManageTeam(teamId)) {
+        pushToast('Nur der zuständige Teamchef oder Admin darf dieses Team verwalten.', 'red');
+        return;
+      }
+
+      const eligible = getEligibleDriversForTeam(teamId, race.seasonId);
+      if (role !== 'admin' && !eligible.some((e) => e.driver.id === driverId)) {
+        pushToast('Nur eigene Fahrer oder Leihfahrer dieses Teams können angemeldet werden.', 'red');
+        return;
+      }
+
+      const cleanPayment = isLoan ? Math.max(0, Math.round(Number(paymentAmount) || 0)) : 0;
+      if (status === 'Angemeldet' && isLoan && cleanPayment <= 0) {
+        pushToast('Für Leihfahrer bitte eine gültige Zahlung größer als 0 € eingeben.', 'red');
+        return;
+      }
+
+      const team = teams.find((t) => t.id === teamId);
+      const drv = drivers.find((d) => d.id === driverId);
+      if (status === 'Angemeldet' && isLoan && team && team.baseBudget < cleanPayment) {
+        pushToast(`Nicht genug Team-Budget (${team.name}).`, 'red');
+        return;
+      }
+
+      const id = `${race.id}__${driverId}`;
+      const now = new Date().toISOString();
+      const isLate = isPastRegistrationDeadline(race.registrationDeadline, now);
+      const record: RaceRegistration = {
+        id,
+        raceId: race.id,
+        seasonId: race.seasonId,
+        division: race.division,
+        teamId,
+        driverId,
+        isLoan,
+        status,
+        isLate,
+        paymentAmount: status === 'Angemeldet' && isLoan ? cleanPayment : 0,
+        registeredByRole: role === 'admin' ? 'admin' : 'team_principal',
+        registeredByName: role === 'admin' ? 'Admin' : team?.principal || 'Teamchef',
+        updatedAt: now,
+      };
+
+      setRaceRegistrations((prev) => {
+        const exists = prev.some((r) => r.id === id);
+        return exists ? prev.map((r) => (r.id === id ? record : r)) : [...prev, record];
+      });
+
+      if (status === 'Angemeldet' && isLoan && cleanPayment > 0) {
+        const tx: FinanceTransaction = {
+          id: `tx-reg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          driverId,
+          seasonId: race.seasonId,
+          category: 'Leihvertrag',
+          amount: cleanPayment,
+          description: `Leih-Zahlung R${race.round} ${race.name} (Team: ${team?.shortName ?? teamId})`,
+          date: now.slice(0, 10),
+          createdAt: now,
+        };
+
+        setFinances((prev) => [tx, ...prev]);
+        setDrivers((prev) =>
+          prev.map((d) => (d.id === driverId ? { ...d, balance: d.balance + cleanPayment, updatedAt: now } : d))
+        );
+        setTeams((prev) =>
+          prev.map((t) =>
+            t.id === teamId
+              ? {
+                  ...t,
+                  baseBudget: Math.max(0, t.baseBudget - cleanPayment),
+                  balance: (t.balance ?? t.baseBudget) - cleanPayment,
+                  updatedAt: now,
+                }
+              : t
+          )
+        );
+
+        await persistAdminDoc('finances', tx.id, tx);
+        if (drv) {
+          await persistAdminDoc('drivers', drv.id, {
+            ...drv,
+            balance: drv.balance + cleanPayment,
+            updatedAt: now,
+          });
+        }
+        if (team) {
+          await persistAdminDoc('teams', team.id, {
+            ...team,
+            baseBudget: Math.max(0, team.baseBudget - cleanPayment),
+            balance: (team.balance ?? team.baseBudget) - cleanPayment,
+            updatedAt: now,
+          });
+        }
+      }
+
+      const isPrincipalCloud = Boolean(user && user.emailVerified && team?.principalUid === user.uid);
+      if ((isCloudAdmin || isPrincipalCloud) && cloudConnected) {
+        try {
+          await setDoc(doc(db, 'raceRegistrations', id), record);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `raceRegistrations/${id}`);
+        }
+      }
+
+      const lateSuffix = isLate ? ' ⏰ (Nach An-/Abmeldeschluss)' : '';
+      pushToast(
+        status === 'Angemeldet'
+          ? isLoan
+            ? `${drv?.name ?? 'Leihfahrer'} angemeldet${lateSuffix} · +${cleanPayment.toLocaleString('de-DE')} € an Fahrer, vom Team abgezogen`
+            : `${drv?.name ?? 'Fahrer'} für ${race.name} angemeldet (${team?.shortName ?? 'Team'})${lateSuffix}`
+          : `${drv?.name ?? 'Fahrer'} von ${race.name} abgemeldet${lateSuffix}`,
+        isLate ? 'gold' : status === 'Angemeldet' ? 'cyan' : 'gold'
+      );
+    },
+    [
+      canManageTeam,
+      getEligibleDriversForTeam,
+      role,
+      teams,
+      drivers,
+      user,
+      isCloudAdmin,
+      cloudConnected,
+      persistAdminDoc,
+      pushToast,
+    ]
+  );
+
+  const loanAndRegisterDriver = useCallback(
+    async ({
+      race,
+      toTeamId,
+      driverId,
+      racesCount,
+      paymentAmount,
+    }: {
+      race: Race;
+      toTeamId: string;
+      driverId: string;
+      racesCount: number;
+      paymentAmount: number;
+    }) => {
+      if (!canManageTeam(toTeamId)) {
+        pushToast('Nur der zuständige Teamchef oder Admin darf dieses Team verwalten.', 'red');
+        return;
+      }
+
+      const cleanPayment = Math.max(0, Math.round(Number(paymentAmount) || 0));
+      if (cleanPayment <= 0) {
+        pushToast('Bitte eine gültige Zahlung (Leihgebühr) größer als 0 € eingeben.', 'red');
+        return;
+      }
+
+      const toTeam = teams.find((t) => t.id === toTeamId);
+      const drv = drivers.find((d) => d.id === driverId);
+      if (!toTeam || !drv) {
+        pushToast('Fahrer oder Team wurde nicht gefunden.', 'red');
+        return;
+      }
+      if (toTeam.baseBudget < cleanPayment) {
+        pushToast(`Nicht genug Team-Budget (${toTeam.name}).`, 'red');
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const cleanRacesCount = Math.max(1, Math.min(20, Math.round(Number(racesCount) || 1)));
+      const fromTeam =
+        drv.teamId && drv.teamId !== toTeamId
+          ? teams.find((t) => t.id === drv.teamId)
+          : undefined;
+      const isTeamToTeam = Boolean(fromTeam);
+
+      const newLoan: DriverLoan = {
+        id: `loan-${Date.now().toString(36)}`,
+        seasonId: race.seasonId,
+        driverId,
+        fromTeamId: fromTeam ? fromTeam.id : 'free-agent',
+        toTeamId,
+        racesCount: cleanRacesCount,
+        startRound: race.round,
+        fee: cleanPayment,
+        driverGetsPaid: !isTeamToTeam,
+        status: 'Aktiv',
+        updatedAt: now,
+      };
+
+      const regId = `${race.id}__${driverId}`;
+      const isLate = isPastRegistrationDeadline(race.registrationDeadline, now);
+      const record: RaceRegistration = {
+        id: regId,
+        raceId: race.id,
+        seasonId: race.seasonId,
+        division: race.division,
+        teamId: toTeamId,
+        driverId,
+        isLoan: true,
+        status: 'Angemeldet',
+        isLate,
+        paymentAmount: cleanPayment,
+        registeredByRole: role === 'admin' ? 'admin' : 'team_principal',
+        registeredByName: role === 'admin' ? 'Admin' : toTeam.principal || 'Teamchef',
+        updatedAt: now,
+      };
+
+      setLoans((prev) => [newLoan, ...prev]);
+      setRaceRegistrations((prev) => {
+        const exists = prev.some((r) => r.id === regId);
+        return exists ? prev.map((r) => (r.id === regId ? record : r)) : [...prev, record];
+      });
+
+      if (isTeamToTeam && fromTeam) {
+        // Team-to-Team loan: Team B pays -> Team A receives, Driver receives 0 EUR
+        const outTx: FinanceTransaction = {
+          id: `tx-loan-out-${Date.now().toString(36)}`,
+          driverId: `team-${toTeam.id}`,
+          teamId: toTeam.id,
+          counterpartyTeamId: fromTeam.id,
+          entityType: 'team',
+          seasonId: race.seasonId,
+          category: 'Leihvertrag',
+          amount: -cleanPayment,
+          description: `Leihgebühr an ${fromTeam.shortName} für ${drv.name} (R${race.round} ${race.name})`,
+          date: now.slice(0, 10),
+          createdAt: now,
+        };
+        const inTx: FinanceTransaction = {
+          id: `tx-loan-in-${Date.now().toString(36)}`,
+          driverId: `team-${fromTeam.id}`,
+          teamId: fromTeam.id,
+          counterpartyTeamId: toTeam.id,
+          entityType: 'team',
+          seasonId: race.seasonId,
+          category: 'Leihvertrag',
+          amount: cleanPayment,
+          description: `Leiheinnahme von ${toTeam.shortName} für ${drv.name} (R${race.round} ${race.name})`,
+          date: now.slice(0, 10),
+          createdAt: now,
+        };
+        setFinances((prev) => [inTx, outTx, ...prev]);
+        setTeams((prev) =>
+          prev.map((t) => {
+            if (t.id === toTeamId) {
+              return {
+                ...t,
+                baseBudget: Math.max(0, t.baseBudget - cleanPayment),
+                balance: (t.balance ?? t.baseBudget) - cleanPayment,
+                updatedAt: now,
+              };
+            }
+            if (t.id === fromTeam.id) {
+              return {
+                ...t,
+                baseBudget: t.baseBudget + cleanPayment,
+                balance: (t.balance ?? t.baseBudget) + cleanPayment,
+                updatedAt: now,
+              };
+            }
+            return t;
+          })
+        );
+        await persistAdminDoc('loans', newLoan.id, newLoan);
+        await persistAdminDoc('finances', outTx.id, outTx);
+        await persistAdminDoc('finances', inTx.id, inTx);
+        await persistAdminDoc('teams', toTeam.id, {
+          ...toTeam,
+          baseBudget: Math.max(0, toTeam.baseBudget - cleanPayment),
+          balance: (toTeam.balance ?? toTeam.baseBudget) - cleanPayment,
+          updatedAt: now,
+        });
+        await persistAdminDoc('teams', fromTeam.id, {
+          ...fromTeam,
+          baseBudget: fromTeam.baseBudget + cleanPayment,
+          balance: (fromTeam.balance ?? fromTeam.baseBudget) + cleanPayment,
+          updatedAt: now,
+        });
+      } else {
+        // Free-Agent loan: Team pays, Driver receives fee
+        const tx: FinanceTransaction = {
+          id: `tx-loan-${Date.now().toString(36)}`,
+          driverId,
+          entityType: 'driver',
+          teamId: toTeam.id,
+          seasonId: race.seasonId,
+          category: 'Leihvertrag',
+          amount: cleanPayment,
+          description: `Leihvertrag & Anmeldung R${race.round} ${race.name} (Team: ${toTeam.shortName})`,
+          date: now.slice(0, 10),
+          createdAt: now,
+        };
+        setFinances((prev) => [tx, ...prev]);
+        setDrivers((prev) =>
+          prev.map((d) =>
+            d.id === driverId ? { ...d, balance: d.balance + cleanPayment, updatedAt: now } : d
+          )
+        );
+        setTeams((prev) =>
+          prev.map((t) =>
+            t.id === toTeamId
+              ? {
+                  ...t,
+                  baseBudget: Math.max(0, t.baseBudget - cleanPayment),
+                  balance: (t.balance ?? t.baseBudget) - cleanPayment,
+                  updatedAt: now,
+                }
+              : t
+          )
+        );
+        await persistAdminDoc('loans', newLoan.id, newLoan);
+        await persistAdminDoc('finances', tx.id, tx);
+        await persistAdminDoc('drivers', drv.id, {
+          ...drv,
+          balance: drv.balance + cleanPayment,
+          updatedAt: now,
+        });
+        await persistAdminDoc('teams', toTeam.id, {
+          ...toTeam,
+          baseBudget: Math.max(0, toTeam.baseBudget - cleanPayment),
+          balance: (toTeam.balance ?? toTeam.baseBudget) - cleanPayment,
+          updatedAt: now,
+        });
+      }
+
+      const isPrincipalCloud = Boolean(user && user.emailVerified && toTeam.principalUid === user.uid);
+      if ((isCloudAdmin || isPrincipalCloud) && cloudConnected) {
+        try {
+          await setDoc(doc(db, 'raceRegistrations', regId), record);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `raceRegistrations/${regId}`);
+        }
+      }
+
+      pushToast(
+        isTeamToTeam && fromTeam
+          ? `${drv.name} geliehen (${fromTeam.shortName} → ${toTeam.shortName}) · ${cleanPayment.toLocaleString('de-DE')} € Team-Transfer (Fahrer: 0 €)`
+          : `${drv.name} geliehen & für R${race.round} angemeldet · +${cleanPayment.toLocaleString('de-DE')} € (vom Team abgezogen)`,
+        'gold'
+      );
+    },
+    [canManageTeam, teams, drivers, role, user, isCloudAdmin, cloudConnected, persistAdminDoc, pushToast]
+  );
+
+  const addTransaction = useCallback(
+    async (tx: Omit<FinanceTransaction, 'id' | 'createdAt'>) => {
+      const now = new Date().toISOString();
+      const created: FinanceTransaction = {
+        ...tx,
+        id: `tx-${Date.now().toString(36)}`,
+        createdAt: now,
+      };
+      setFinances((prev) => [created, ...prev]);
+      if (tx.entityType === 'team' && tx.teamId) {
+        setTeams((prev) =>
+          prev.map((t) =>
+            t.id === tx.teamId
+              ? {
+                  ...t,
+                  baseBudget: Math.max(0, t.baseBudget + tx.amount),
+                  balance: Math.round(((t.balance ?? t.baseBudget) + tx.amount) * 100) / 100,
+                  updatedAt: now,
+                }
+              : t
+          )
+        );
+        await persistAdminDoc('finances', created.id, created);
+        const tm = teams.find((t) => t.id === tx.teamId);
+        if (tm) {
+          await persistAdminDoc('teams', tm.id, {
+            ...tm,
+            baseBudget: Math.max(0, tm.baseBudget + tx.amount),
+            balance: Math.round(((tm.balance ?? tm.baseBudget) + tx.amount) * 100) / 100,
+            updatedAt: now,
+          });
+        }
+      } else {
+        setDrivers((prev) =>
+          prev.map((d) => (d.id === tx.driverId ? { ...d, balance: d.balance + tx.amount } : d))
+        );
+        await persistAdminDoc('finances', created.id, created);
+        const drv = drivers.find((d) => d.id === tx.driverId);
+        if (drv) {
+          await persistAdminDoc('drivers', drv.id, { ...drv, balance: drv.balance + tx.amount });
+        }
+      }
+      pushToast(`Buchung (${tx.category}) erfasst`, 'cyan');
+    },
+    [drivers, teams, persistAdminDoc, pushToast]
+  );
+
+  const upsertLoan = useCallback(
+    async (loan: DriverLoan) => {
+      const isNew = !loans.some((l) => l.id === loan.id);
+      const fromTeam =
+        loan.fromTeamId && loan.fromTeamId !== 'free-agent'
+          ? teams.find((t) => t.id === loan.fromTeamId)
+          : undefined;
+      const toTeam = teams.find((t) => t.id === loan.toTeamId);
+      const drv = drivers.find((d) => d.id === loan.driverId);
+      const isTeamToTeam = Boolean(fromTeam && toTeam && fromTeam.id !== toTeam.id);
+      const now = new Date().toISOString();
+      const updated: DriverLoan = {
+        ...loan,
+        driverGetsPaid: !isTeamToTeam,
+        updatedAt: now,
+      };
+      setLoans((prev) => {
+        const exists = prev.some((l) => l.id === updated.id);
+        return exists ? prev.map((l) => (l.id === updated.id ? updated : l)) : [updated, ...prev];
+      });
+      await persistAdminDoc('loans', updated.id, updated);
+
+      // Book Team-to-Team finances on new loans (driver receives 0 EUR because of valid contract)
+      if (isNew && updated.fee > 0 && isTeamToTeam && fromTeam && toTeam) {
+        const fee = Math.round(updated.fee);
+        const outTx: FinanceTransaction = {
+          id: `tx-loan-out-${Date.now().toString(36)}`,
+          driverId: `team-${toTeam.id}`,
+          teamId: toTeam.id,
+          counterpartyTeamId: fromTeam.id,
+          entityType: 'team',
+          seasonId: updated.seasonId,
+          category: 'Leihvertrag',
+          amount: -fee,
+          description: `Leihgebühr an ${fromTeam.shortName} für ${drv?.name ?? updated.driverId} (${updated.racesCount} Rd.)`,
+          date: now.slice(0, 10),
+          createdAt: now,
+        };
+        const inTx: FinanceTransaction = {
+          id: `tx-loan-in-${Date.now().toString(36)}`,
+          driverId: `team-${fromTeam.id}`,
+          teamId: fromTeam.id,
+          counterpartyTeamId: toTeam.id,
+          entityType: 'team',
+          seasonId: updated.seasonId,
+          category: 'Leihvertrag',
+          amount: fee,
+          description: `Leiheinnahme von ${toTeam.shortName} für ${drv?.name ?? updated.driverId} (${updated.racesCount} Rd.)`,
+          date: now.slice(0, 10),
+          createdAt: now,
+        };
+        setFinances((prev) => [inTx, outTx, ...prev]);
+        setTeams((prev) =>
+          prev.map((t) => {
+            if (t.id === toTeam.id) {
+              return {
+                ...t,
+                baseBudget: Math.max(0, t.baseBudget - fee),
+                balance: (t.balance ?? t.baseBudget) - fee,
+                updatedAt: now,
+              };
+            }
+            if (t.id === fromTeam.id) {
+              return {
+                ...t,
+                baseBudget: t.baseBudget + fee,
+                balance: (t.balance ?? t.baseBudget) + fee,
+                updatedAt: now,
+              };
+            }
+            return t;
+          })
+        );
+        await persistAdminDoc('finances', outTx.id, outTx);
+        await persistAdminDoc('finances', inTx.id, inTx);
+        await persistAdminDoc('teams', toTeam.id, {
+          ...toTeam,
+          baseBudget: Math.max(0, toTeam.baseBudget - fee),
+          balance: (toTeam.balance ?? toTeam.baseBudget) - fee,
+          updatedAt: now,
+        });
+        await persistAdminDoc('teams', fromTeam.id, {
+          ...fromTeam,
+          baseBudget: fromTeam.baseBudget + fee,
+          balance: (fromTeam.balance ?? fromTeam.baseBudget) + fee,
+          updatedAt: now,
+        });
+        pushToast(
+          `Team-zu-Team-Leihe gespeichert: ${toTeam.shortName} → ${fromTeam.shortName} (${fee.toLocaleString('de-DE')} €, Fahrer: 0 €)`,
+          'gold'
+        );
+        return;
+      }
+
+      pushToast('Leihvertrag gespeichert', 'cyan');
+    },
+    [loans, teams, drivers, persistAdminDoc, pushToast]
+  );
+
+  const applySeasonCarryover = useCallback(
+    async (keepDriverIds: string[], seasonId: string) => {
+      const keepSet = new Set(keepDriverIds);
+      const now = new Date().toISOString();
+      const updatedList: Driver[] = drivers.map((d) => {
+        const shouldKeep = keepSet.has(d.id);
+        return {
+          ...d,
+          archived: !shouldKeep,
+          archivedAt: shouldKeep ? undefined : now,
+          archivedFromSeasonId: shouldKeep ? undefined : seasonId,
+          updatedAt: now,
+        };
+      });
+      setDrivers(updatedList);
+      await Promise.all(updatedList.map((d) => persistAdminDoc('drivers', d.id, d)));
+      const kept = updatedList.filter((d) => !d.archived).length;
+      const archived = updatedList.filter((d) => d.archived).length;
+      pushToast(`Saison-Übernahme gespeichert: ${kept} aktiv, ${archived} archiviert`, 'cyan');
+    },
+    [drivers, persistAdminDoc, pushToast]
+  );
+
+  const reactivateDriver = useCallback(
+    async (driverId: string) => {
+      const target = drivers.find((d) => d.id === driverId);
+      if (!target) return;
+      const nextStatus = target.status === 'Nicht verfügbar' ? 'Free Agent' : target.status;
+      const nextSeasonRole: DriverSeasonRole =
+        target.seasonRole === 'Stammfahrer' || target.seasonRole === 'Ersatzfahrer'
+          ? target.seasonRole
+          : 'Ersatzfahrer';
+      const updated: Driver = {
+        ...target,
+        archived: false,
+        archivedAt: undefined,
+        archivedFromSeasonId: undefined,
+        status: nextStatus,
+        seasonRole: nextSeasonRole,
+        updatedAt: new Date().toISOString(),
+      };
+      setDrivers((prev) => prev.map((d) => (d.id === driverId ? updated : d)));
+      await persistAdminDoc('drivers', updated.id, updated);
+
+      const alreadyPaid =
+        finances.some(
+          (tx) =>
+            tx.category === 'Lizenzkosten' &&
+            tx.seasonId === activeSeason.id &&
+            tx.driverId === driverId &&
+            tx.amount < 0
+        ) ||
+        licenses.some(
+          (l) => l.seasonId === activeSeason.id && l.driverId === driverId && l.feePaid === true
+        );
+
+      if (activeSeason.licenseSettled && !alreadyPaid) {
+        pushToast(
+          `${target.name} reaktiviert – Hinweis: Lizenz für ${activeSeason.name} ist noch offen und muss vor dem ersten Rennen gebucht werden!`,
+          'gold'
+        );
+      } else {
+        pushToast(`${target.name} wurde wieder reaktiviert`, 'cyan');
+      }
+    },
+    [drivers, finances, licenses, activeSeason, persistAdminDoc, pushToast]
+  );
+
+  const adjustDiv2MarketValuesTo75Pct = useCallback(async () => {
+    const adjusted = computeDiv2AdjustedMarketValues(drivers);
+    const changed = adjusted.filter((d, idx) => d.marketValue !== drivers[idx]?.marketValue);
+    if (changed.length === 0) {
+      pushToast('Division-2-Marktwerte liegen bereits bei mindestens 75% vom Div-1-Schnitt', 'cyan');
+      return;
+    }
+    const now = new Date().toISOString();
+    const withTs = adjusted.map((d, idx) =>
+      d.marketValue !== drivers[idx]?.marketValue ? { ...d, updatedAt: now } : d
+    );
+    setDrivers(withTs);
+    await Promise.all(
+      withTs
+        .filter((d, idx) => d.marketValue !== drivers[idx]?.marketValue)
+        .map((d) => persistAdminDoc('drivers', d.id, d))
+    );
+    pushToast(`${changed.length} Div-2-Marktwerte auf 75% vom Div-1-Schnitt erhöht`, 'gold');
+  }, [drivers, persistAdminDoc, pushToast]);
+
+  const rescaleMarketValuesToSpan = useCallback(async () => {
+    const rescaled = rescaleMarketValues(drivers, MARKET_VALUE_MIN, MARKET_VALUE_MAX);
+    const now = new Date().toISOString();
+    const changed = rescaled.filter((d, idx) => d.marketValue !== drivers[idx]?.marketValue);
+    if (changed.length === 0) {
+      pushToast('Marktwerte entsprechen bereits der OVR-Skala (Min 25 Mio. € · OVR 100 = 120 Mio. €)', 'cyan');
+      return;
+    }
+    const withTs = rescaled.map((d, idx) =>
+      d.marketValue !== drivers[idx]?.marketValue ? { ...d, updatedAt: now } : d
+    );
+    setDrivers(withTs);
+    await Promise.all(
+      withTs
+        .filter((d, idx) => d.marketValue !== drivers[idx]?.marketValue)
+        .map((d) => persistAdminDoc('drivers', d.id, d))
+    );
+    pushToast(`${changed.length} Marktwerte neu berechnet (Min 25 Mio. € · OVR 100 = 120 Mio. €)`, 'gold');
+  }, [drivers, persistAdminDoc, pushToast]);
+
+  const upsertPenalty = useCallback(
+    async (penalty: Penalty) => {
+      setPenalties((prev) => {
+        const exists = prev.some((p) => p.id === penalty.id);
+        return exists ? prev.map((p) => (p.id === penalty.id ? penalty : p)) : [penalty, ...prev];
+      });
+      await persistDirectorOrAdminDoc('penalties', penalty.id, penalty);
+      pushToast('Strafe gespeichert', 'red');
+    },
+    [persistDirectorOrAdminDoc, pushToast]
+  );
+
+  const deletePenalty = useCallback(
+    async (penaltyId: string) => {
+      setPenalties((prev) => prev.filter((p) => p.id !== penaltyId));
+      await removeDirectorOrAdminDoc('penalties', penaltyId);
+      pushToast('Strafe gelöscht', 'cyan');
+    },
+    [removeDirectorOrAdminDoc, pushToast]
+  );
+
+  const upsertLicense = useCallback(
+    async (license: License) => {
+      setLicenses((prev) => {
+        const exists = prev.some((l) => l.id === license.id);
+        return exists ? prev.map((l) => (l.id === license.id ? license : l)) : [...prev, license];
+      });
+      await persistAdminDoc('licenses', license.id, license);
+      pushToast('Lizenzstatus aktualisiert', 'cyan');
+    },
+    [persistAdminDoc, pushToast]
+  );
+
+  const hasPaidLicenseForSeason = useCallback(
+    (driverId: string, seasonId: string) => {
+      const hasTx = finances.some(
+        (tx) =>
+          tx.category === 'Lizenzkosten' &&
+          tx.seasonId === seasonId &&
+          tx.driverId === driverId &&
+          tx.amount < 0
+      );
+      if (hasTx) return true;
+      return licenses.some(
+        (l) => l.seasonId === seasonId && l.driverId === driverId && l.feePaid === true
+      );
+    },
+    [finances, licenses]
+  );
+
+  const revertSeasonLicenseBookings = useCallback(
+    async (seasonId: string | 'ALL' = 'ALL') => {
+      const targetTxs = finances.filter(
+        (tx) =>
+          tx.category === 'Lizenzkosten' &&
+          (seasonId === 'ALL' ? true : tx.seasonId === seasonId)
+      );
+
+      const affectedSeasonIds = new Set<string>();
+      targetTxs.forEach((tx) => affectedSeasonIds.add(tx.seasonId));
+      if (seasonId !== 'ALL') {
+        const specificSeason = seasons.find((s) => s.id === seasonId);
+        if (specificSeason?.licenseSettled) affectedSeasonIds.add(specificSeason.id);
+      } else {
+        seasons.forEach((s) => {
+          if (s.licenseSettled) affectedSeasonIds.add(s.id);
+        });
+      }
+
+      if (targetTxs.length === 0 && affectedSeasonIds.size === 0) {
+        pushToast('Keine Lizenz-Buchungen zum Rückgängigmachen gefunden', 'cyan');
+        return { revertedCount: 0, refundedTotal: 0 };
+      }
+
+      const nowIso = new Date().toISOString();
+      const refundByDriver = new Map<string, number>();
+      let refundedTotal = 0;
+      targetTxs.forEach((tx) => {
+        const refund = Math.abs(tx.amount);
+        refundedTotal += refund;
+        refundByDriver.set(tx.driverId, (refundByDriver.get(tx.driverId) ?? 0) + refund);
+      });
+
+      const txIdsToDelete = new Set(targetTxs.map((t) => t.id));
+
+      const completedSeasonIds = new Set(
+        races.filter((r) => r.status === 'completed' && r.results.length > 0).map((r) => r.seasonId)
+      );
+      const revertingUnstartedActive =
+        affectedSeasonIds.has(activeSeason.id) && !completedSeasonIds.has(activeSeason.id);
+
+      const updatedDrivers: Driver[] = [];
+      const nextDrivers = drivers.map((drv) => {
+        const refund = refundByDriver.get(drv.id) ?? 0;
+        if (refund <= 0 && !revertingUnstartedActive) return drv;
+        const nextLicensed = revertingUnstartedActive
+          ? false
+          : drv.id === 'd-taikudo'
+          ? false
+          : true;
+        const nextDrv: Driver = {
+          ...drv,
+          balance: drv.balance + refund,
+          licensed: nextLicensed,
+          updatedAt: nowIso,
+        };
+        if (refund > 0 || drv.licensed !== nextLicensed) {
+          updatedDrivers.push(nextDrv);
+        }
+        return nextDrv;
+      });
+
+      const updatedLicenses: License[] = [];
+      const nextLicenses = licenses.map((lic) => {
+        if (!affectedSeasonIds.has(lic.seasonId)) return lic;
+        // Never revoke historical WM points on a season with completed races (e.g. Saison 02/26)
+        if (completedSeasonIds.has(lic.seasonId)) {
+          const isTaikudo = lic.seasonId === 's02-26' && lic.driverId === 'd-taikudo';
+          const nextLic: License = {
+            ...lic,
+            feePaid: !isTaikudo,
+            onlyTeamPoints: isTaikudo,
+            status: isTaikudo ? 'Entzogen' : 'Aktiv',
+          };
+          updatedLicenses.push(nextLic);
+          return nextLic;
+        }
+        const nextLic: License = {
+          ...lic,
+          feePaid: false,
+          onlyTeamPoints: true,
+          status: 'Verwarnung',
+        };
+        updatedLicenses.push(nextLic);
+        return nextLic;
+      });
+
+      const updatedSeasons: Season[] = [];
+      const nextSeasons = seasons.map((s) => {
+        if (!affectedSeasonIds.has(s.id)) return s;
+        const {
+          licenseSettledAt: _removedAt,
+          licenseSettledCount: _removedCount,
+          ...restSeason
+        } = s;
+        const unlocked: Season = {
+          ...restSeason,
+          licenseSettled: false,
+          updatedAt: nowIso,
+        };
+        updatedSeasons.push(unlocked);
+        return unlocked;
+      });
+
+      setDrivers(nextDrivers);
+      setFinances((prev) => prev.filter((tx) => !txIdsToDelete.has(tx.id)));
+      setLicenses(nextLicenses);
+      setSeasons(nextSeasons);
+
+      const ops: Array<
+        | { type: 'set'; col: string; id: string; data: unknown }
+        | { type: 'delete'; col: string; id: string }
+      > = [
+        ...targetTxs.map((t) => ({ type: 'delete' as const, col: 'finances', id: t.id })),
+        ...updatedDrivers.map((d) => ({ type: 'set' as const, col: 'drivers', id: d.id, data: d })),
+        ...updatedLicenses.map((l) => ({ type: 'set' as const, col: 'licenses', id: l.id, data: l })),
+        ...updatedSeasons.map((s) => ({ type: 'set' as const, col: 'seasons', id: s.id, data: s })),
+      ];
+      await commitFirestoreOps(ops, 'revertSeasonLicenseBookings');
+
+      pushToast(
+        `Lizenz-Buchungen rückgängig gemacht: ${targetTxs.length} Buchungen entfernt · ${refundedTotal.toLocaleString('de-DE')} € zurückerstattet · Neu-Buchung entsperrt`,
+        'gold'
+      );
+      return { revertedCount: targetTxs.length, refundedTotal };
+    },
+    [finances, seasons, drivers, licenses, races, activeSeason.id, commitFirestoreOps, pushToast]
+  );
+
+  const settleSeasonEndLicenses = useCallback(
+    async (seasonId: string, roleSelection?: Record<string, DriverSeasonRole>) => {
+      const seasonObj = seasons.find((s) => s.id === seasonId) ?? activeSeason;
+
+      // Hard double-booking protection
+      const existingLicenseTxsForSeason = finances.filter(
+        (tx) => tx.category === 'Lizenzkosten' && tx.seasonId === seasonObj.id
+      );
+      if (seasonObj.licenseSettled || existingLicenseTxsForSeason.length > 0) {
+        pushToast(
+          `Lizenz-Buchung für ${seasonObj.name} ist bereits abgeschlossen und gegen Doppelbuchung gesperrt!`,
+          'red'
+        );
+        return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      const dateStr = nowIso.slice(0, 10);
+
+      let licensedCount = 0;
+      let insufficientCount = 0;
+      let unavailableCount = 0;
+      let stammCount = 0;
+      let efCount = 0;
+
+      const updatedDrivers: Driver[] = [];
+      const updatedLicenses: License[] = [];
+      const createdTxs: FinanceTransaction[] = [];
+
+      drivers.forEach((drv) => {
+        const pickedRole: DriverSeasonRole =
+          roleSelection?.[drv.id] ??
+          drv.seasonRole ??
+          (drv.status === 'Nicht verfügbar' || drv.archived
+            ? 'Nicht verfügbar'
+            : drv.status === 'Teamfahrer'
+            ? 'Stammfahrer'
+            : 'Ersatzfahrer');
+
+        const fee =
+          seasonObj.licenseCostByDivision?.[String(drv.division)] ??
+          (drv.division === 1 ? 5000000 : 2500000);
+        const existingLic = licenses.find(
+          (l) => l.driverId === drv.id && l.seasonId === seasonObj.id
+        );
+        const licenseDocId = existingLic?.id ?? `lic-${seasonObj.id}-${drv.id}`.slice(0, 64);
+
+        // Every driver drops their team & contract so all cockpits are open for new season contracts
+        const { contract: _clearedContract, ...drvBase } = drv;
+
+        if (pickedRole === 'Nicht verfügbar') {
+          unavailableCount += 1;
+          const nextDrv: Driver = {
+            ...drvBase,
+            teamId: '',
+            status: 'Nicht verfügbar',
+            seasonRole: 'Nicht verfügbar',
+            licensed: false,
+            updatedAt: nowIso,
+          };
+          updatedDrivers.push(nextDrv);
+          updatedLicenses.push({
+            id: licenseDocId,
+            seasonId: seasonObj.id,
+            driverId: drv.id,
+            tier: 'Gesperrt',
+            penaltyPoints: existingLic?.penaltyPoints ?? 0,
+            cost: 0,
+            feePaid: false,
+            onlyTeamPoints: true,
+            status: 'Entzogen',
+            validUntil: existingLic?.validUntil ?? '2027-12-31',
+          });
+          return;
+        }
+
+        if (pickedRole === 'Stammfahrer') stammCount += 1;
+        else efCount += 1;
+
+        const canAfford = drv.balance >= fee;
+        if (canAfford) {
+          licensedCount += 1;
+          const nextDrv: Driver = {
+            ...drvBase,
+            teamId: '',
+            status: 'Free Agent',
+            seasonRole: pickedRole,
+            archived: false,
+            balance: drv.balance - fee,
+            licensed: true,
+            updatedAt: nowIso,
+          };
+          updatedDrivers.push(nextDrv);
+          createdTxs.push({
+            id: `tx-lic-${seasonObj.id}-${drv.id}`.slice(0, 64),
+            driverId: drv.id,
+            seasonId: seasonObj.id,
+            category: 'Lizenzkosten',
+            amount: -fee,
+            description: `Lizenzgebühr ${seasonObj.name} (${pickedRole} · Div ${drv.division})`,
+            date: dateStr,
+            createdAt: nowIso,
+          });
+          updatedLicenses.push({
+            id: licenseDocId,
+            seasonId: seasonObj.id,
+            driverId: drv.id,
+            tier: drv.division === 1 ? 'Superlizenz A' : 'Lizenz B',
+            penaltyPoints: existingLic?.penaltyPoints ?? 0,
+            cost: fee,
+            feePaid: true,
+            onlyTeamPoints: false,
+            status: 'Aktiv',
+            validUntil: existingLic?.validUntil ?? '2027-12-31',
+          });
+        } else {
+          insufficientCount += 1;
+          const nextDrv: Driver = {
+            ...drvBase,
+            teamId: '',
+            status: 'Free Agent',
+            seasonRole: pickedRole,
+            archived: false,
+            licensed: false,
+            updatedAt: nowIso,
+          };
+          updatedDrivers.push(nextDrv);
+          updatedLicenses.push({
+            id: licenseDocId,
+            seasonId: seasonObj.id,
+            driverId: drv.id,
+            tier: 'Gesperrt',
+            penaltyPoints: existingLic?.penaltyPoints ?? 0,
+            cost: fee,
+            feePaid: false,
+            onlyTeamPoints: true,
+            status: 'Entzogen',
+            validUntil: existingLic?.validUntil ?? '2027-12-31',
+          });
+        }
+      });
+
+      const lockedSeason: Season = {
+        ...seasonObj,
+        licenseSettled: true,
+        licenseSettledAt: nowIso,
+        licenseSettledCount: licensedCount,
+        updatedAt: nowIso,
+      };
+
+      setSeasons((prev) => prev.map((s) => (s.id === lockedSeason.id ? lockedSeason : s)));
+      setDrivers(updatedDrivers);
+      setLicenses((prev) => {
+        const rest = prev.filter((l) => l.seasonId !== seasonObj.id);
+        return [...rest, ...updatedLicenses];
+      });
+      if (createdTxs.length > 0) {
+        setFinances((prev) => [...createdTxs, ...prev]);
+      }
+
+      const ops: Array<{ type: 'set'; col: string; id: string; data: unknown }> = [
+        { type: 'set', col: 'seasons', id: lockedSeason.id, data: lockedSeason },
+        ...updatedDrivers.map((d) => ({ type: 'set' as const, col: 'drivers', id: d.id, data: d })),
+        ...updatedLicenses.map((l) => ({ type: 'set' as const, col: 'licenses', id: l.id, data: l })),
+        ...createdTxs.map((t) => ({ type: 'set' as const, col: 'finances', id: t.id, data: t })),
+      ];
+      await commitFirestoreOps(ops, 'settleSeasonEndLicenses');
+
+      pushToast(
+        `Lizenz-Buchung ${seasonObj.name} abgeschlossen & gesperrt: ${licensedCount} Lizenzen gebucht (${stammCount} Stamm · ${efCount} EF), ${unavailableCount} nicht verfügbar (0 €)${
+          insufficientCount > 0 ? `, ${insufficientCount} zu wenig Guthaben` : ''
+        }. Alle Fahrer sind jetzt ohne Team.`,
+        insufficientCount > 0 ? 'gold' : 'cyan'
+      );
+      return true;
+    },
+    [seasons, activeSeason, finances, drivers, licenses, commitFirestoreOps, pushToast]
+  );
+
+  const chargeSingleDriverLicense = useCallback(
+    async (
+      driverId: string,
+      seasonId: string,
+      roleOverride?: 'Stammfahrer' | 'Ersatzfahrer'
+    ) => {
+      const drv = drivers.find((d) => d.id === driverId);
+      if (!drv) return false;
+      const seasonObj = seasons.find((s) => s.id === seasonId) ?? activeSeason;
+
+      if (hasPaidLicenseForSeason(driverId, seasonObj.id)) {
+        pushToast(`${drv.name} hat bereits eine gebuchte Lizenz für ${seasonObj.name}`, 'cyan');
+        return false;
+      }
+
+      const fee =
+        seasonObj.licenseCostByDivision?.[String(drv.division)] ??
+        (drv.division === 1 ? 5000000 : 2500000);
+
+      if (drv.balance < fee) {
+        pushToast(
+          `${drv.name}: Kontostand (${drv.balance.toLocaleString('de-DE')} €) reicht nicht für die Lizenz (${fee.toLocaleString('de-DE')} €)`,
+          'red'
+        );
+        return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      const dateStr = nowIso.slice(0, 10);
+      const nextRole: 'Stammfahrer' | 'Ersatzfahrer' =
+        roleOverride ??
+        (drv.seasonRole === 'Stammfahrer' || drv.seasonRole === 'Ersatzfahrer'
+          ? drv.seasonRole
+          : drv.status === 'Teamfahrer'
+          ? 'Stammfahrer'
+          : 'Ersatzfahrer');
+
+      const updatedDriver: Driver = {
+        ...drv,
+        balance: drv.balance - fee,
+        licensed: true,
+        archived: false,
+        status: drv.status === 'Nicht verfügbar' ? 'Free Agent' : drv.status,
+        seasonRole: nextRole,
+        updatedAt: nowIso,
+      };
+
+      const tx: FinanceTransaction = {
+        id: `tx-lic-${seasonObj.id}-${drv.id}`.slice(0, 64),
+        driverId: drv.id,
+        seasonId: seasonObj.id,
+        category: 'Lizenzkosten',
+        amount: -fee,
+        description: `Lizenzgebühr Nachbuchung ${seasonObj.name} (${nextRole} · Div ${drv.division})`,
+        date: dateStr,
+        createdAt: nowIso,
+      };
+
+      const existingLic = licenses.find(
+        (l) => l.driverId === drv.id && l.seasonId === seasonObj.id
+      );
+      const updatedLic: License = {
+        id: existingLic?.id ?? `lic-${seasonObj.id}-${drv.id}`.slice(0, 64),
+        seasonId: seasonObj.id,
+        driverId: drv.id,
+        tier: drv.division === 1 ? 'Superlizenz A' : 'Lizenz B',
+        penaltyPoints: existingLic?.penaltyPoints ?? 0,
+        cost: fee,
+        feePaid: true,
+        onlyTeamPoints: false,
+        status: 'Aktiv',
+        validUntil: existingLic?.validUntil ?? '2027-12-31',
+      };
+
+      setDrivers((prev) => prev.map((d) => (d.id === driverId ? updatedDriver : d)));
+      setFinances((prev) => [tx, ...prev.filter((t) => t.id !== tx.id)]);
+      setLicenses((prev) => {
+        const exists = prev.some((l) => l.id === updatedLic.id);
+        return exists
+          ? prev.map((l) => (l.id === updatedLic.id ? updatedLic : l))
+          : [...prev, updatedLic];
+      });
+
+      await commitFirestoreOps(
+        [
+          { type: 'set', col: 'drivers', id: updatedDriver.id, data: updatedDriver },
+          { type: 'set', col: 'finances', id: tx.id, data: tx },
+          { type: 'set', col: 'licenses', id: updatedLic.id, data: updatedLic },
+        ],
+        'chargeSingleDriverLicense'
+      );
+
+      pushToast(
+        `${drv.name}: Lizenz für ${seasonObj.name} nachgebucht (-${fee.toLocaleString('de-DE')} € · ${nextRole})`,
+        'cyan'
+      );
+      return true;
+    },
+    [drivers, seasons, activeSeason, licenses, hasPaidLicenseForSeason, commitFirestoreOps, pushToast]
+  );
+
+  const toggleDriverLicense = useCallback(
+    async (driverId: string, seasonId: string) => {
+      const drv = drivers.find((d) => d.id === driverId);
+      if (!drv) return;
+      const seasonObj = seasons.find((s) => s.id === seasonId) ?? activeSeason;
+      const fee =
+        seasonObj.licenseCostByDivision?.[String(drv.division)] ??
+        (drv.division === 1 ? 5000000 : 2500000);
+      const nextLicensed = drv.licensed === false ? true : false;
+      const nowIso = new Date().toISOString();
+
+      const updatedDriver: Driver = {
+        ...drv,
+        licensed: nextLicensed,
+        updatedAt: nowIso,
+      };
+      const existingLic = licenses.find((l) => l.driverId === driverId && l.seasonId === seasonObj.id);
+      const updatedLic: License = {
+        id: existingLic?.id ?? `lic-${driverId}`,
+        seasonId: seasonObj.id,
+        driverId,
+        tier: nextLicensed ? (drv.division === 1 ? 'Superlizenz A' : 'Lizenz B') : 'Gesperrt',
+        penaltyPoints: existingLic?.penaltyPoints ?? 0,
+        cost: existingLic?.cost ?? fee,
+        feePaid: nextLicensed,
+        onlyTeamPoints: !nextLicensed,
+        status: nextLicensed ? 'Aktiv' : 'Entzogen',
+        validUntil: existingLic?.validUntil ?? '2027-12-31',
+      };
+
+      setDrivers((prev) => prev.map((d) => (d.id === driverId ? updatedDriver : d)));
+      setLicenses((prev) => {
+        const exists = prev.some((l) => l.id === updatedLic.id);
+        return exists ? prev.map((l) => (l.id === updatedLic.id ? updatedLic : l)) : [...prev, updatedLic];
+      });
+
+      await persistAdminDoc('drivers', updatedDriver.id, updatedDriver);
+      await persistAdminDoc('licenses', updatedLic.id, updatedLic);
+      pushToast(
+        nextLicensed
+          ? `${drv.name}: Lizenz erteilt (Punkte zählen für Fahrer- & Team-WM)`
+          : `${drv.name}: Ohne Lizenz (fährt nur Punkte fürs Team ein)`,
+        nextLicensed ? 'cyan' : 'gold'
+      );
+    },
+    [drivers, seasons, activeSeason, licenses, persistAdminDoc, pushToast]
+  );
+
+  const updateLeagueIdentity = useCallback(
+    async (leagueName: string, logoUrl: string) => {
+      const now = new Date().toISOString();
+      const nextSettings: LeagueSettings = {
+        ...settings,
+        leagueName: leagueName.trim() || 'RACEHUB',
+        logoUrl: logoUrl || '',
+        updatedAt: now,
+      };
+      setSettings(nextSettings);
+      if (isCloudAdmin && cloudConnected) {
+        try {
+          await setDoc(doc(db, 'settings', 'league'), nextSettings);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, 'settings/league');
+        }
+      }
+      pushToast('Liga-Identität & Logo gespeichert', 'cyan');
+    },
+    [settings, isCloudAdmin, cloudConnected, pushToast]
+  );
+
+  /**
+   * CRITICAL NON-RETROACTIVE LOGIC:
+   * Increments settingsVersion and writes an immutable SettingsHistoryEntry.
+   * Existing completed races are NEVER recalculated or modified.
+   */
+  const updateRealisticSettings = useCallback(
+    async (
+      realisticPerformance: boolean,
+      teamFactors: Record<string, number>,
+      note: string
+    ) => {
+      const nextVersion = settings.settingsVersion + 1;
+      const now = new Date().toISOString();
+      const nextSettings: LeagueSettings = {
+        leagueName: settings.leagueName,
+        logoUrl: settings.logoUrl ?? '',
+        realisticPerformance,
+        settingsVersion: nextVersion,
+        teamFactors: { ...teamFactors },
+        updatedAt: now,
+      };
+      const histEntry: SettingsHistoryEntry = {
+        id: `ver-${nextVersion}`,
+        version: nextVersion,
+        realisticPerformance,
+        teamFactors: { ...teamFactors },
+        note:
+          note.trim() ||
+          `Version ${nextVersion}: Realistische Leistung ${realisticPerformance ? 'JA' : 'NEIN'} (nur für zukünftige Rennen).`,
+        changedAt: now,
+      };
+
+      setSettings(nextSettings);
+      setSettingsHistory((prev) => [histEntry, ...prev]);
+      setTeams((prev) =>
+        prev.map((t) => ({
+          ...t,
+          performanceFactor: teamFactors[t.id] ?? t.performanceFactor,
+        }))
+      );
+
+      if (isCloudAdmin && cloudConnected) {
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'settings', 'league'), nextSettings);
+          batch.set(doc(db, 'settingsHistory', histEntry.id), histEntry);
+          teams.forEach((t) => {
+            const factor = teamFactors[t.id] ?? t.performanceFactor;
+            batch.set(doc(db, 'teams', t.id), { ...t, performanceFactor: factor, updatedAt: now });
+          });
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, 'settings/league');
+        }
+      }
+
+      pushToast(
+        `Snapshot v${nextVersion} aktiv · Realistische Leistung: ${realisticPerformance ? 'JA' : 'NEIN'} (gilt nur ab jetzt)`,
+        'gold'
+      );
+    },
+    [settings, teams, isCloudAdmin, cloudConnected, pushToast]
+  );
+
+  const seedCloudDatabase = useCallback(async () => {
+    if (!isCloudAdmin) {
+      pushToast('Bitte zuerst als Admin mit Google anmelden.', 'red');
+      return;
+    }
+    try {
+      const ops: Array<{ type: 'set'; col: string; id: string; data: unknown }> = [
+        ...seasons.map((s) => ({ type: 'set' as const, col: 'seasons', id: s.id, data: s })),
+        ...teams.map((t) => ({ type: 'set' as const, col: 'teams', id: t.id, data: t })),
+        ...drivers.map((d) => ({ type: 'set' as const, col: 'drivers', id: d.id, data: d })),
+        ...races.map((r) => ({ type: 'set' as const, col: 'races', id: r.id, data: r })),
+        ...raceRegistrations.map((reg) => ({
+          type: 'set' as const,
+          col: 'raceRegistrations',
+          id: reg.id,
+          data: reg,
+        })),
+        ...finances.map((f) => ({ type: 'set' as const, col: 'finances', id: f.id, data: f })),
+        ...loans.map((l) => ({ type: 'set' as const, col: 'loans', id: l.id, data: l })),
+        ...penalties.map((p) => ({ type: 'set' as const, col: 'penalties', id: p.id, data: p })),
+        ...licenses.map((l) => ({ type: 'set' as const, col: 'licenses', id: l.id, data: l })),
+        { type: 'set', col: 'settings', id: 'league', data: settings },
+        ...settingsHistory.map((h) => ({
+          type: 'set' as const,
+          col: 'settingsHistory',
+          id: h.id,
+          data: h,
+        })),
+      ];
+      await commitFirestoreOps(ops, 'seed');
+      setCloudSynced(true);
+      pushToast(`Alle ${ops.length} Liga-Datensätze wurden in Firestore gespeichert!`, 'gold');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'seed');
+    }
+  }, [
+    isCloudAdmin,
+    seasons,
+    teams,
+    drivers,
+    races,
+    raceRegistrations,
+    finances,
+    loans,
+    penalties,
+    licenses,
+    settings,
+    settingsHistory,
+    commitFirestoreOps,
+    pushToast,
+  ]);
+
+  const assignUserRole = useCallback(
+    async ({
+      uid,
+      role: nextRole,
+      linkedDriverId = '',
+      linkedTeamId = '',
+    }: {
+      uid: string;
+      role: UserRole;
+      linkedDriverId?: string;
+      linkedTeamId?: string;
+    }) => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen Benutzerrollen vergeben oder ändern.', 'red');
+        return;
+      }
+      const existing = userAccounts.find((u) => u.uid === uid);
+      if (!existing) return;
+
+      const now = new Date().toISOString();
+      const nextDriverId = nextRole === 'driver' ? linkedDriverId : '';
+      const nextTeamId = nextRole === 'team_principal' ? linkedTeamId : '';
+
+      const updated: UserAccount = {
+        ...existing,
+        role: nextRole,
+        status: 'active',
+        linkedDriverId: nextDriverId,
+        linkedTeamId: nextTeamId,
+        updatedAt: now,
+      };
+
+      setUserAccounts((prev) => prev.map((u) => (u.uid === uid ? updated : u)));
+      if (currentUserAccount?.uid === uid) {
+        setCurrentUserAccount(updated);
+      }
+
+      // Keep driver.ownerUid synchronized synchronously so Firestore writes always run
+      const driverWrites: Driver[] = [];
+      const nextDrivers = drivers.map((d) => {
+        if (nextRole === 'driver' && d.id === nextDriverId) {
+          const nextDrv = { ...d, ownerUid: uid, updatedAt: now };
+          driverWrites.push(nextDrv);
+          return nextDrv;
+        }
+        if (d.ownerUid === uid && d.id !== nextDriverId) {
+          const cleared = { ...d, ownerUid: '', updatedAt: now };
+          driverWrites.push(cleared);
+          return cleared;
+        }
+        return d;
+      });
+      if (driverWrites.length > 0) setDrivers(nextDrivers);
+
+      // Keep team.principalUid synchronized synchronously so Firestore writes always run
+      const teamWrites: Team[] = [];
+      const nextTeams = teams.map((t) => {
+        if (nextRole === 'team_principal' && t.id === nextTeamId) {
+          const nextTm = {
+            ...t,
+            principalUid: uid,
+            principal: t.principal || existing.displayName,
+            updatedAt: now,
+          };
+          teamWrites.push(nextTm);
+          return nextTm;
+        }
+        if (t.principalUid === uid && t.id !== nextTeamId) {
+          const cleared = { ...t, principalUid: '', updatedAt: now };
+          teamWrites.push(cleared);
+          return cleared;
+        }
+        return t;
+      });
+      if (teamWrites.length > 0) setTeams(nextTeams);
+
+      await persistAdminDoc('userAccounts', uid, updated);
+      for (const drv of driverWrites) {
+        await persistAdminDoc('drivers', drv.id, drv);
+      }
+      for (const tm of teamWrites) {
+        await persistAdminDoc('teams', tm.id, tm);
+      }
+
+      const roleName =
+        nextRole === 'admin'
+          ? 'Admin'
+          : nextRole === 'league_director'
+            ? 'Ligaleiter'
+            : nextRole === 'team_principal'
+              ? 'Teamchef'
+              : nextRole === 'driver'
+                ? 'Fahrer'
+                : 'Besucher';
+      pushToast(`Rolle für ${existing.displayName} auf „${roleName}“ gespeichert`, 'gold');
+    },
+    [isAdminMode, userAccounts, currentUserAccount, drivers, teams, persistAdminDoc, pushToast]
+  );
+
+  const deleteUserAccount = useCallback(
+    async (uid: string) => {
+      if (!isAdminMode) return;
+      if (user?.uid === uid) {
+        pushToast('Das eigene Admin-Konto kann nicht entfernt werden.', 'red');
+        return;
+      }
+      setUserAccounts((prev) => prev.filter((u) => u.uid !== uid));
+      await removeAdminDoc('userAccounts', uid);
+      pushToast('Benutzerkonto entfernt', 'cyan');
+    },
+    [isAdminMode, user, removeAdminDoc, pushToast]
+  );
+
+  const updateOwnProfileIds = useCallback(
+    async ({
+      eaName,
+      psnName,
+      discordName,
+    }: {
+      eaName: string;
+      psnName: string;
+      discordName: string;
+    }) => {
+      if (!user) return;
+      const cleanEa = eaName.trim().slice(0, 64);
+      const cleanPsn = psnName.trim().slice(0, 64);
+      const cleanDc = discordName.trim().slice(0, 64);
+      const now = new Date().toISOString();
+
+      const updatedAcc: UserAccount = currentUserAccount
+        ? {
+            ...currentUserAccount,
+            eaName: cleanEa,
+            psnName: cleanPsn,
+            discordName: cleanDc,
+            updatedAt: now,
+          }
+        : {
+            uid: user.uid,
+            email: (user.email ?? '').slice(0, 160),
+            displayName: (user.displayName ?? user.email?.split('@')[0] ?? 'Benutzer').slice(0, 80),
+            role,
+            status: 'pending',
+            linkedDriverId: '',
+            linkedTeamId: '',
+            eaName: cleanEa,
+            psnName: cleanPsn,
+            discordName: cleanDc,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      setCurrentUserAccount(updatedAcc);
+      setUserAccounts((prev) => prev.map((u) => (u.uid === user.uid ? updatedAcc : u)));
+
+      if (cloudConnected && user.emailVerified) {
+        try {
+          await setDoc(
+            doc(db, 'userAccounts', user.uid),
+            {
+              eaName: cleanEa,
+              psnName: cleanPsn,
+              discordName: cleanDc,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `userAccounts/${user.uid}`);
+        }
+      }
+      pushToast('Spieler-IDs (EA / PlayStation / Discord) gespeichert', 'cyan');
+    },
+    [user, currentUserAccount, role, cloudConnected, pushToast]
+  );
+
+  const resetDemoData = useCallback(() => {
+    const def = getDefaultState();
+    setSeasons(def.seasons);
+    setTeams(def.teams);
+    setDrivers(def.drivers);
+    setRaces(def.races);
+    setRaceRegistrations(def.raceRegistrations);
+    setFinances(def.finances);
+    setLoans(def.loans);
+    setPenalties(def.penalties);
+    setLicenses(def.licenses);
+    setSettings(def.settings);
+    setSettingsHistory(def.settingsHistory);
+    setActiveSeasonIdRaw(pickDefaultSeasonId(def.seasons));
+    setSelectedDivision('all');
+    localStorage.removeItem(STORAGE_KEY);
+    pushToast('Beispieldaten wurden zurückgesetzt', 'cyan');
+  }, [pushToast]);
+
+  return (
+    <LeagueContext.Provider
+      value={{
+        route,
+        setRoute,
+        selectedDriverId,
+        openDriverProfile,
+        closeDriverProfile,
+        activeSeasonId,
+        setActiveSeasonId,
+        activeSeason,
+        hasMultipleDivisions,
+        selectedDivision,
+        setSelectedDivision,
+        seasons,
+        teams,
+        drivers,
+        races,
+        raceRegistrations,
+        finances,
+        loans,
+        penalties,
+        licenses,
+        settings,
+        settingsHistory,
+        cloudConnected,
+        cloudSynced,
+        authReady,
+        user,
+        isCloudAdmin,
+        role,
+        activeDriverId,
+        activeTeamId,
+        isAdminMode,
+        isLeagueDirector,
+        canManageRacesAndPenalties,
+        canEditDriver,
+        canManageTeam,
+        getEligibleDriversForTeam,
+        loginModalOpen,
+        setLoginModalOpen,
+        toggleAdminMode,
+        setDemoRole,
+        loginWithGoogle,
+        logout,
+        upsertSeason,
+        deleteSeason,
+        upsertTeam,
+        upsertDriver,
+        saveRace,
+        createCalendarRaces,
+        updateRaceWeather,
+        updateRaceDeadline,
+        updateRaceOrganization,
+        deleteRace,
+        setRaceRegistration,
+        loanAndRegisterDriver,
+        addTransaction,
+        upsertLoan,
+        applySeasonCarryover,
+        reactivateDriver,
+        adjustDiv2MarketValuesTo75Pct,
+        rescaleMarketValuesToSpan,
+        upsertPenalty,
+        deletePenalty,
+        upsertLicense,
+        settleSeasonEndLicenses,
+        revertSeasonLicenseBookings,
+        chargeSingleDriverLicense,
+        hasPaidLicenseForSeason,
+        toggleDriverLicense,
+        updateLeagueIdentity,
+        updateRealisticSettings,
+        seedCloudDatabase,
+        resetDemoData,
+        userAccounts,
+        currentUserAccount,
+        pendingUsersCount,
+        refreshUserAccounts,
+        assignUserRole,
+        deleteUserAccount,
+        updateOwnProfileIds,
+        toasts,
+        pushToast,
+        dismissToast,
+      }}
+    >
+      {children}
+    </LeagueContext.Provider>
+  );
+};
+
+export function useLeague(): LeagueContextValue {
+  const ctx = useContext(LeagueContext);
+  if (!ctx) throw new Error('useLeague must be used inside LeagueProvider');
+  return ctx;
+}
