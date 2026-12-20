@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Shield, Trophy, X } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
-import { countryCodeToFlag, getCountryFlagUrl } from '../lib/calculations';
+import { countryCodeToFlag, getCountryFlagUrl, resolvePublicUrl } from '../lib/calculations';
 
 export function getDriverPortraitUrl(driver: {
   helmetUrl: string;
@@ -37,7 +37,7 @@ export const HelmetImage: React.FC<{
 
   return (
     <img
-      src={src}
+      src={resolvePublicUrl(src)}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
@@ -153,10 +153,12 @@ export const DriverCarVisual: React.FC<{
     );
   }
 
+  const resolvedImgUrl = resolvePublicUrl(activeImgUrl);
+
   if (variant === 'banner') {
     return (
       <img
-        src={activeImgUrl}
+        src={resolvedImgUrl}
         alt={`Fahrzeug ${team.name}`}
         className="w-[90%] max-w-[680px] h-auto max-h-[210px] sm:max-h-[255px] object-contain object-center drop-shadow-[0_18px_28px_rgba(0,0,0,0.8)] pointer-events-none select-none"
       />
@@ -167,7 +169,7 @@ export const DriverCarVisual: React.FC<{
     return (
       <div className="flex items-center justify-center h-12 w-full">
         <img
-          src={activeImgUrl}
+          src={resolvedImgUrl}
           alt={`Fahrzeug ${team.name}`}
           className="h-11 max-w-[160px] object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)] pointer-events-none select-none"
         />
@@ -178,7 +180,7 @@ export const DriverCarVisual: React.FC<{
   return (
     <div className="inline-flex items-center justify-center h-8 w-36">
       <img
-        src={activeImgUrl}
+        src={resolvedImgUrl}
         alt={`Fahrzeug ${team.name}`}
         className="h-8 max-w-[138px] object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.6)] pointer-events-none select-none"
       />

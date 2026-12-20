@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { resolvePublicUrl } from '../lib/calculations';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -48,7 +49,7 @@ export const PWAInstallButton: React.FC = () => {
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <img
-                  src="/pwa-192x192.png"
+                  src={resolvePublicUrl('/pwa-192x192.png')}
                   alt="Racehub App-Icon"
                   className="w-11 h-11 rounded-xl border border-white/15 shrink-0"
                 />

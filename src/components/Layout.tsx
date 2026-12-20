@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
+import { resolvePublicUrl } from '../lib/calculations';
 import { NavRoute } from '../lib/types';
 import { AuthModal } from './AuthModal';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
@@ -88,7 +89,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         >
           {settings.logoUrl ? (
             <img
-              src={settings.logoUrl}
+              src={resolvePublicUrl(settings.logoUrl)}
               alt={settings.leagueName || 'Liga-Logo'}
               className="w-11 h-11 object-contain shrink-0 drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]"
             />

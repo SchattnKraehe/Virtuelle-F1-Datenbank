@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
+import { resolvePublicUrl } from '../lib/calculations';
 import {
   DEFAULT_BUDGET_CAP,
   ENGINE_SUPPLIERS,
@@ -509,7 +510,7 @@ export const TeamFinanceDetailView: React.FC<TeamFinanceDetailViewProps> = ({
           </div>
           {team.carSideImageUrl && (
             <img
-              src={team.carSideImageUrl}
+              src={resolvePublicUrl(team.carSideImageUrl)}
               alt={team.name}
               className="h-14 sm:h-16 object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.75)] pointer-events-none select-none shrink-0"
             />

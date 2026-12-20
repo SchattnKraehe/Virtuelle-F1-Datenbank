@@ -13,6 +13,7 @@ import { useLeague } from '../context/LeagueContext';
 import {
   formatDateDE,
   isPastRegistrationDeadline,
+  resolvePublicUrl,
 } from '../lib/calculations';
 import { DEFAULT_RACE_ORG } from '../lib/seedData';
 import { Driver, Race, RaceOrganizationInfo, RaceRegistration, Team } from '../lib/types';
@@ -539,7 +540,7 @@ export const DriverRegistrationsView: React.FC = () => {
           <div className="w-36 sm:w-44 shrink-0 rounded-xl border border-[#22D3EE]/55 bg-[#06161C] px-4 py-3 flex items-center justify-center gap-3">
             {settings.logoUrl ? (
               <img
-                src={settings.logoUrl}
+                src={resolvePublicUrl(settings.logoUrl)}
                 alt={settings.leagueName || 'Liga-Logo'}
                 referrerPolicy="no-referrer"
                 className="w-12 h-12 object-contain shrink-0"

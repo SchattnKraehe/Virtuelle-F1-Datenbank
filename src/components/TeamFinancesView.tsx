@@ -27,6 +27,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useLeague } from '../context/LeagueContext';
+import { resolvePublicUrl } from '../lib/calculations';
 import {
   BUDGET_CAP_EXCLUDED_ITEMS,
   BUDGET_CAP_INCLUDED_ITEMS,
@@ -886,7 +887,7 @@ export const TeamFinancesView: React.FC = () => {
               {row.team.carSideImageUrl && (
                 <div className="px-4 pt-3 pb-1 flex justify-center bg-[#0A0E13]">
                   <img
-                    src={row.team.carSideImageUrl}
+                    src={resolvePublicUrl(row.team.carSideImageUrl)}
                     alt={row.team.name}
                     className="h-11 object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.75)] pointer-events-none select-none"
                   />

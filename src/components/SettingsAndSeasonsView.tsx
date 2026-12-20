@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CloudUpload, Lock, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2, Upload, Users, Wallet } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
-import { formatCurrency, formatDateDE } from '../lib/calculations';
+import { formatCurrency, formatDateDE, resolvePublicUrl } from '../lib/calculations';
 import { compressImageFile } from '../lib/imageUtils';
 import { DEFAULT_LEAGUE_LOGO_URL } from '../lib/seedData';
 import { FinanceCategory, Season, SeasonStatus, UserRole } from '../lib/types';
@@ -286,7 +286,7 @@ export const SettingsAndSeasonsView: React.FC = () => {
               <div className="w-16 h-16 rounded-xl bg-[#0D1318] border border-[#06B6D4]/45 flex items-center justify-center overflow-hidden shrink-0">
                 {leagueLogoDraft ? (
                   <img
-                    src={leagueLogoDraft}
+                    src={resolvePublicUrl(leagueLogoDraft)}
                     alt="Liga-Logo Vorschau"
                     className="w-full h-full object-contain p-1"
                   />

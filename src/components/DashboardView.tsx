@@ -10,6 +10,7 @@ import {
   getConstructorStandings,
   getDriverStandings,
   isPastRegistrationDeadline,
+  resolvePublicUrl,
 } from '../lib/calculations';
 import { getTrackLayout } from '../lib/trackLayouts';
 import { Race } from '../lib/types';
@@ -643,7 +644,7 @@ export const DashboardView: React.FC = () => {
               {heroTrackImageSrc && !trackImgFailed ? (
                 <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-white/10 bg-[#05070B]">
                   <img
-                    src={heroTrackImageSrc}
+                    src={resolvePublicUrl(heroTrackImageSrc)}
                     alt={`Streckenlayout ${heroRace.track}`}
                     onError={() => setTrackImgFailed(true)}
                     className="w-full h-full object-cover"

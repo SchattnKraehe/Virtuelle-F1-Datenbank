@@ -29,6 +29,7 @@ import {
   formatDateDE,
   getTeamDivisionDrivers,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
+  resolvePublicUrl,
 } from '../lib/calculations';
 import {
   CAREER_PHASES,
@@ -498,7 +499,7 @@ export const DriverProfileView: React.FC<{
                 />
                 {driver.avatarUrl && (
                   <img
-                    src={driver.displayImageMode === 'avatar' ? driver.helmetUrl : driver.avatarUrl}
+                    src={resolvePublicUrl(driver.displayImageMode === 'avatar' ? driver.helmetUrl : driver.avatarUrl)}
                     alt="Sekundärbild"
                     referrerPolicy="no-referrer"
                     className="absolute -bottom-1.5 -right-1.5 w-8 h-8 rounded-md object-cover border-2 border-[#06090C] bg-[#0D1318]"
@@ -718,7 +719,7 @@ export const DriverProfileView: React.FC<{
                     >
                       {t?.carImageUrl ? (
                         <img
-                          src={t.carImageUrl}
+                          src={resolvePublicUrl(t.carImageUrl)}
                           alt={t.name}
                           className="h-7 max-w-[58px] object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]"
                         />
@@ -1092,7 +1093,7 @@ export const DriverProfileView: React.FC<{
               <div className="flex items-center gap-3">
                 {draft.avatarUrl ? (
                   <img
-                    src={draft.avatarUrl}
+                    src={resolvePublicUrl(draft.avatarUrl)}
                     alt="Vorschau Profilbild"
                     className="w-12 h-12 rounded-lg object-cover border border-white/10"
                   />
@@ -1146,7 +1147,7 @@ export const DriverProfileView: React.FC<{
                     title={preset.label}
                   >
                     <img
-                      src={preset.url}
+                      src={resolvePublicUrl(preset.url)}
                       alt={preset.label}
                       referrerPolicy="no-referrer"
                       className="w-12 h-12 rounded object-cover"

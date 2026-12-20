@@ -469,9 +469,23 @@ export const COUNTRY_FLAG_IMAGES: Record<string, string> = {
   PA: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='30' height='20' fill='%23FFFFFF'/%3E%3Crect x='30' width='30' height='20' fill='%23DA121A'/%3E%3Crect y='20' width='30' height='20' fill='%23072357'/%3E%3Crect x='30' y='20' width='30' height='20' fill='%23FFFFFF'/%3E%3Cpolygon points='15,5 16.5,9.2 21,9.2 17.3,11.8 18.7,16 15,13.4 11.3,16 12.7,11.8 9,9.2 13.5,9.2' fill='%23072357'/%3E%3Cpolygon points='45,25 46.5,29.2 51,29.2 47.3,31.8 48.7,36 45,33.4 41.3,36 42.7,31.8 39,29.2 43.5,29.2' fill='%23DA121A'/%3E%3C/svg%3E",
 };
 
+export function resolvePublicUrl(url?: string): string {
+  if (!url) return '';
+  if (/^(?:https?:|data:|blob:|\/\/)/i.test(url)) return url;
+  const rawBase =
+    (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  if (base === '/' || url.startsWith(base)) return url;
+  if (url.startsWith('/')) {
+    return `${base}${url.slice(1)}`;
+  }
+  return url;
+}
+
 export function getCountryFlagUrl(code?: string): string | undefined {
   if (!code) return undefined;
-  return COUNTRY_FLAG_IMAGES[code.trim().toUpperCase()];
+  const raw = COUNTRY_FLAG_IMAGES[code.trim().toUpperCase()];
+  return raw ? resolvePublicUrl(raw) : undefined;
 }
 
 export function countryCodeToFlag(code: string): string {

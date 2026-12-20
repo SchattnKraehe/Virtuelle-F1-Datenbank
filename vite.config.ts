@@ -6,7 +6,12 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const rawBase = (process.env.VITE_BASE_PATH || '/').trim() || '/';
+  const normalizedBase = rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
+  const basePath = normalizedBase.endsWith('/') ? normalizedBase : `${normalizedBase}/`;
+
   return {
+    base: basePath,
     plugins: [
       react(),
       tailwindcss(),
@@ -14,7 +19,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.png', 'apple-touch-icon.png'],
         manifest: {
-          id: '/',
+          id: basePath,
           name: 'Racehub — F1 Sim-Racing Liga',
           short_name: 'Racehub',
           description:
@@ -23,25 +28,25 @@ export default defineConfig(() => {
           background_color: '#060A0E',
           display: 'standalone',
           orientation: 'portrait-primary',
-          start_url: '/',
-          scope: '/',
+          start_url: basePath,
+          scope: basePath,
           lang: 'de',
           categories: ['sports', 'games'],
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${basePath}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${basePath}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${basePath}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -107,10 +112,17 @@ export default defineConfig(() => {
       }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // in production builds. Also ensures subpath HTML icons & SPA 404 fallback work on GitHub Pages.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
+        transformIndexHtml(html: string): string {
+          if (basePath === '/') return html;
+          return html
+            .replaceAll('href="/apple-touch-icon.png"', `href="${basePath}apple-touch-icon.png"`)
+            .replaceAll('href="/favicon.png"', `href="${basePath}favicon.png"`)
+            .replaceAll('href="/pwa-192x192.png"', `href="${basePath}pwa-192x192.png"`);
+        },
         closeBundle(error?: Error): void {
           if (error) {
             return;
@@ -120,6 +132,14 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            const indexFile = path.resolve(distDir, 'index.html');
+            const notFoundFile = path.resolve(distDir, '404.html');
+            if (basePath !== '/' && fs.existsSync(indexFile)) {
+              fs.copyFileSync(indexFile, notFoundFile);
+            }
+            fs.writeFileSync(path.resolve(distDir, '.nojekyll'), '');
           }
         },
       },
