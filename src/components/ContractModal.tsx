@@ -482,7 +482,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                   <input
                     type="number"
                     min={CONTRACT_MIN_SALARY}
-                    step={100000}
+                    step={1}
                     required
                     value={salary}
                     onChange={(e) => setSalary(e.target.value)}
@@ -494,7 +494,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                   <input
                     type="number"
                     min={CONTRACT_MIN_SEVERANCE}
-                    step={100000}
+                    step={1}
                     required
                     value={severance}
                     onChange={(e) => setSeverance(e.target.value)}
@@ -521,7 +521,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                     <input
                       type="number"
                       min={driver.marketValue}
-                      step={100000}
+                      step={1}
                       required
                       value={releaseClause}
                       onChange={(e) => setReleaseClause(e.target.value)}
@@ -604,7 +604,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                       <input
                         type="number"
                         min={1}
-                        step={50000}
+                        step={1}
                         placeholder="z. B. 1000000"
                         value={bonusAmount}
                         onChange={(e) => setBonusAmount(e.target.value)}
