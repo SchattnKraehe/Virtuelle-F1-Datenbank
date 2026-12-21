@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Archive, ArrowRight, CheckCircle2, Clock, Lock, Pencil, Plus, RotateCcw, ShieldCheck, ShieldOff, Trash2, UserCheck } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowRight, CheckCircle2, Clock, Gavel, Lock, Pencil, Plus, RotateCcw, ShieldCheck, ShieldOff, Trash2, UserCheck } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -43,6 +43,7 @@ import {
   SectionHeader,
   TeamColorBar,
 } from './SharedUI';
+import { TeamAuctionModal } from './TeamAuctionModal';
 
 /* === 1. MARKTWERTE === */
 export const MarketValuesView: React.FC = () => {
@@ -466,6 +467,7 @@ export const TeamsView: React.FC = () => {
   } = useLeague();
 
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
+  const [auctionOpen, setAuctionOpen] = useState(false);
   const [principalName, setPrincipalName] = useState('');
   const [principalUid, setPrincipalUid] = useState('');
   const [teamSponsorDraft, setTeamSponsorDraft] = useState('');
@@ -610,6 +612,18 @@ export const TeamsView: React.FC = () => {
           isAdminMode
             ? `Aktuelle Leistungsfaktoren (Realistische Leistung: ${settings.realisticPerformance ? 'JA' : 'NEIN'}) · Teamchefs melden eigene Fahrer & Leihfahrer an`
             : 'Alle Rennställe, Teamchefs, Kader & Rennanmeldungen (eigene Fahrer & Leihfahrer)'
+        }
+        right={
+          isAdminMode ? (
+            <button
+              type="button"
+              onClick={() => setAuctionOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#EAB308]/15 border border-[#EAB308]/45 text-[#FDE047] hover:bg-[#EAB308]/25 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Gavel className="w-3.5 h-3.5" />
+              Team-Auktion / Kauf
+            </button>
+          ) : undefined
         }
       />
 
@@ -1342,6 +1356,8 @@ export const TeamsView: React.FC = () => {
           </div>
         </form>
       </ModalShell>
+
+      <TeamAuctionModal open={auctionOpen} onClose={() => setAuctionOpen(false)} />
     </div>
   );
 };

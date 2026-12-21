@@ -674,6 +674,26 @@ export function isSheetDrivenSeason(season: Season): boolean {
   return season.id !== 's02-26' && season.id !== 's01-26';
 }
 
+/**
+ * Offizielle Start-Kontostände für Saison 03/26 nach den Team-Auktionen & TC-Tauschen:
+ * - Audi-TC kauft Red Bull (nimmt 316.304.666,67 € mit), Red Bull-TC übernimmt Audi (500.178.500,00 €)
+ * - Aston Martin-TC kauft Visa/Racing Bulls (nimmt 367.490.000,00 € mit),
+ *   Racing Bulls-TC übernimmt Aston Martin (1.401.692.500,00 €)
+ */
+export const S03_BALANCE_BEFORE_SEASON_OVERRIDES: Record<string, number> = {
+  'red-bull': 316_304_666.67,
+  audi: 500_178_500,
+  'racing-bulls': 367_490_000,
+  'aston-martin': 1_401_692_500,
+};
+
+const S03_PRE_SWAP_BALANCES: Record<string, number> = {
+  'red-bull': 500_178_500,
+  audi: 316_304_666.67,
+  'racing-bulls': 1_401_692_500,
+  'aston-martin': 367_490_000,
+};
+
 /** Erzeugt den Standard-Kostenbogen eines Teams für eine bestimmte Saison */
 export function createDefaultSheetForSeason(
   team: Pick<Team, 'id' | 'name' | 'baseBudget' | 'balance'>,
@@ -688,6 +708,11 @@ export function createDefaultSheetForSeason(
     const next = createNewSingleLeagueSheet(ref, season.name, season.divisionCount);
     if (season.id === 's01-26') {
       next.balanceBeforeSeason = ref.balanceBeforeSeason;
+    } else if (
+      season.id === 's03-26' &&
+      Object.prototype.hasOwnProperty.call(S03_BALANCE_BEFORE_SEASON_OVERRIDES, team.id)
+    ) {
+      next.balanceBeforeSeason = S03_BALANCE_BEFORE_SEASON_OVERRIDES[team.id];
     }
     return next;
   }
@@ -773,7 +798,9 @@ export function saveTeamSeasonSheets(sheets: Record<string, TeamSeasonSheet>): v
 /** Lädt alle Team-Kostenbögen für die aktive Saison (mit automatischer Pre-Season-Befüllung ab 03/26) */
 export function loadTeamSeasonSheetsForSeason(
   season: Season,
-  teams?: Array<Pick<Team, 'id' | 'name' | 'baseBudget' | 'balance' | 'sponsorBySeason'>>
+  teams?: Array<
+    Pick<Team, 'id' | 'name' | 'baseBudget' | 'balance' | 'sponsorBySeason' | 'balanceBeforeSeasonBySeason'>
+  >
 ): Record<string, TeamSeasonSheet> {
   const allSaved = readAllSavedSeasonSheets();
   const s02Base = loadTeamSeasonSheets();
@@ -786,31 +813,43 @@ export function loadTeamSeasonSheetsForSeason(
     }
   }
 
-  const applyCloudTeamSponsors = (target: Record<string, TeamSeasonSheet>) => {
+  const applyCloudTeamOverrides = (target: Record<string, TeamSeasonSheet>) => {
     if (!teams) return target;
     for (const t of teams) {
-      if (!t.sponsorBySeason || !Object.prototype.hasOwnProperty.call(t.sponsorBySeason, season.id)) {
-        continue;
-      }
       const sheet = target[t.id];
       if (!sheet) continue;
-      const rawName = (t.sponsorBySeason[season.id] ?? '').trim();
-      const rule = getTeamSponsorByName(rawName);
-      const nextName = rule ? rule.name : '—';
-      const nextUpfront = rule ? rule.upfrontPayment : 0;
-      const cloned = cloneSheet(sheet);
-      cloned.divisions = cloned.divisions.map((div) =>
-        div.division === 1 || cloned.divisions.length === 1
-          ? { ...div, sponsorName: nextName, sponsorUpfront: nextUpfront }
-          : div
+      const hasSponsorOverride = Boolean(
+        t.sponsorBySeason && Object.prototype.hasOwnProperty.call(t.sponsorBySeason, season.id)
       );
+      const hasBalanceOverride = Boolean(
+        t.balanceBeforeSeasonBySeason &&
+          Object.prototype.hasOwnProperty.call(t.balanceBeforeSeasonBySeason, season.id) &&
+          Number.isFinite(t.balanceBeforeSeasonBySeason[season.id])
+      );
+      if (!hasSponsorOverride && !hasBalanceOverride) continue;
+
+      const cloned = cloneSheet(sheet);
+      if (hasSponsorOverride) {
+        const rawName = (t.sponsorBySeason?.[season.id] ?? '').trim();
+        const rule = getTeamSponsorByName(rawName);
+        const nextName = rule ? rule.name : '—';
+        const nextUpfront = rule ? rule.upfrontPayment : 0;
+        cloned.divisions = cloned.divisions.map((div) =>
+          div.division === 1 || cloned.divisions.length === 1
+            ? { ...div, sponsorName: nextName, sponsorUpfront: nextUpfront }
+            : div
+        );
+      }
+      if (hasBalanceOverride) {
+        cloned.balanceBeforeSeason = t.balanceBeforeSeasonBySeason![season.id];
+      }
       target[t.id] = cloned;
     }
     return target;
   };
 
   if (season.id === 's02-26') {
-    return applyCloudTeamSponsors(s02Base);
+    return applyCloudTeamOverrides(s02Base);
   }
 
   const result: Record<string, TeamSeasonSheet> = {};
@@ -833,12 +872,23 @@ export function loadTeamSeasonSheetsForSeason(
   if (savedForSeason) {
     for (const [id, sheet] of Object.entries(savedForSeason)) {
       if (sheet && Array.isArray(sheet.divisions) && sheet.divisions.length > 0) {
-        result[id] = sheet;
+        if (
+          season.id === 's03-26' &&
+          Object.prototype.hasOwnProperty.call(S03_BALANCE_BEFORE_SEASON_OVERRIDES, id) &&
+          Math.abs(sheet.balanceBeforeSeason - S03_PRE_SWAP_BALANCES[id]) < 0.01
+        ) {
+          result[id] = {
+            ...cloneSheet(sheet),
+            balanceBeforeSeason: S03_BALANCE_BEFORE_SEASON_OVERRIDES[id],
+          };
+        } else {
+          result[id] = sheet;
+        }
       }
     }
   }
 
-  return applyCloudTeamSponsors(result);
+  return applyCloudTeamOverrides(result);
 }
 
 export function saveTeamSeasonSheetsForSeason(

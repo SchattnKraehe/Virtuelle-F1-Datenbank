@@ -253,11 +253,63 @@ export const TeamFinanceDetailView: React.FC<TeamFinanceDetailViewProps> = ({
   onSyncToTeamAccount,
   onBack,
 }) => {
-  const { isAdminMode, races, penalties, drivers, activeSeason, setTeamSponsor } = useLeague();
+  const { isAdminMode, races, penalties, drivers, finances, activeSeason, setTeamSponsor } = useLeague();
   const [selectedDiv, setSelectedDiv] = useState<1 | 2>(1);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
-  const totals = useMemo(() => computeTeamSheetTotals(sheet), [sheet]);
+  const sheetDriven = isSheetDrivenSeason(activeSeason);
+
+  const seasonTeamTxs = useMemo(
+    () =>
+      finances
+        .filter(
+          (tx) =>
+            tx.seasonId === activeSeason.id &&
+            tx.entityType === 'team' &&
+            (tx.teamId === team.id || tx.driverId === `team-${team.id}`)
+        )
+        .sort((a, b) => (b.createdAt ?? b.date).localeCompare(a.createdAt ?? a.date)),
+    [finances, activeSeason.id, team.id]
+  );
+
+  const contractSalaryTxs = useMemo(
+    () => seasonTeamTxs.filter((tx) => tx.id.startsWith('tx-ctsal-') || tx.category === 'Gehalt'),
+    [seasonTeamTxs]
+  );
+
+  const txIncome = useMemo(
+    () => seasonTeamTxs.filter((tx) => tx.amount > 0).reduce((sum, tx) => sum + tx.amount, 0),
+    [seasonTeamTxs]
+  );
+  const txExpenses = useMemo(
+    () =>
+      seasonTeamTxs
+        .filter((tx) => tx.amount < 0)
+        .reduce((sum, tx) => sum + Math.abs(tx.amount), 0),
+    [seasonTeamTxs]
+  );
+
+  const rawTotals = useMemo(() => computeTeamSheetTotals(sheet), [sheet]);
+
+  const totals = useMemo(() => {
+    if (!sheetDriven) return rawTotals;
+    const totalIncome = rawTotals.totalIncome + txIncome;
+    const totalExpensesAccount = rawTotals.totalExpensesAccount - txExpenses;
+    const budgetCapUsed = rawTotals.budgetCapUsed - txExpenses;
+    const budgetCapRemaining = rawTotals.budgetCapRemaining - txExpenses;
+    const turnover = totalIncome + totalExpensesAccount;
+    const currentBalance = Math.round((sheet.balanceBeforeSeason + turnover) * 100) / 100;
+    return {
+      ...rawTotals,
+      totalIncome,
+      totalExpensesAccount,
+      budgetCapUsed,
+      budgetCapRemaining,
+      turnover,
+      currentBalance,
+    };
+  }, [rawTotals, sheetDriven, txIncome, txExpenses, sheet.balanceBeforeSeason]);
+
   const planned = useMemo(
     () =>
       computePlannedOperatingCosts({
@@ -920,17 +972,71 @@ export const TeamFinanceDetailView: React.FC<TeamFinanceDetailViewProps> = ({
           </div>
         </div>
 
+        {/* Automatisch verbuchte Vertragsgehälter & Team-Buchungen der Saison */}
+        {sheetDriven && seasonTeamTxs.length > 0 && (
+          <div className="rounded-xl bg-[#12161E] border border-[#06B6D4]/30 overflow-hidden">
+            <div className="px-4 py-3 bg-[#0E1218] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-display text-base font-semibold text-white">
+                  Verbuchte Vertragsgehälter &amp; Team-Buchungen ({activeSeason.name})
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Automatisch aus Verträgen, Leihen &amp; Buchungen erfasst — bereits oben im Budget Cap &amp; Kontostand abgezogen (nicht doppelt bei Gehalt Fahrer 1/2 eintragen).
+                </p>
+              </div>
+              <span
+                className={`font-mono text-sm font-bold tabular-nums ${
+                  txIncome - txExpenses >= 0 ? 'text-[#4ADE80]' : 'text-[#F87171]'
+                }`}
+              >
+                {formatEuro(txIncome - txExpenses)}
+              </span>
+            </div>
+            <div className="divide-y divide-white/6 text-xs tabular-nums">
+              {seasonTeamTxs.map((tx) => (
+                <div
+                  key={tx.id}
+                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-white/[0.02]"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0">{tx.date}</span>
+                    <span className="text-[11px] font-medium text-[#22D3EE] shrink-0">
+                      {tx.category}
+                    </span>
+                    <span className="text-slate-200 truncate">{tx.description}</span>
+                  </div>
+                  <span
+                    className={`font-mono font-semibold shrink-0 ${
+                      tx.amount >= 0 ? 'text-[#4ADE80]' : 'text-[#F87171]'
+                    }`}
+                  >
+                    {tx.amount > 0 ? `+${formatEuro(tx.amount)}` : formatEuro(tx.amount)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <RaceMatrixTable
           editable={isAdminMode}
           title={`Division ${activeDivision.division} · Season Ausgaben (Einmalzahlungen)`}
           rows={[
             {
               label: 'Gehalt Fahrer 1',
+              note:
+                sheetDriven && activeDivision.division === 1 && contractSalaryTxs[0]
+                  ? `über Vertrag: ${contractSalaryTxs[0].description.replace(/^Fahrergehalt\s+/i, '')} (${formatEuroCompact(contractSalaryTxs[0].amount)})`
+                  : undefined,
               values: activeDivision.driver1Salary,
               onEditCell: (i, v) => updateDivArray('driver1Salary', i, v),
             },
             {
               label: 'Gehalt Fahrer 2',
+              note:
+                sheetDriven && activeDivision.division === 1 && contractSalaryTxs[1]
+                  ? `über Vertrag: ${contractSalaryTxs[1].description.replace(/^Fahrergehalt\s+/i, '')} (${formatEuroCompact(contractSalaryTxs[1].amount)})`
+                  : undefined,
               values: activeDivision.driver2Salary,
               onEditCell: (i, v) => updateDivArray('driver2Salary', i, v),
             },

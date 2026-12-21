@@ -39,6 +39,7 @@ import {
 import { applyS03RosterMigration } from '../lib/s03RosterMigration';
 import { getSponsorById } from '../lib/sponsors';
 import {
+  computeEffectiveTeamFinanceSummary,
   getTeamSponsorByName,
   loadTeamSeasonSheetsForSeason,
   saveTeamSeasonSheetsForSeason,
@@ -388,6 +389,13 @@ interface LeagueContextValue {
   deleteSeason: (seasonId: string) => Promise<void>;
   upsertTeam: (team: Team) => Promise<void>;
   setTeamSponsor: (teamId: string, sponsorName: string, seasonId?: string) => Promise<void>;
+  executeTeamAuction: (params: {
+    buyerTeamId: string;
+    targetTeamId: string;
+    auctionPrice: number;
+    mode: 'swap' | 'buy_free';
+    swapBalances: boolean;
+  }) => Promise<boolean>;
   upsertDriver: (driver: Driver) => Promise<void>;
   saveDriverContract: (driverId: string, contract: DriverContract) => Promise<boolean>;
   terminateDriverContract: (params: {
@@ -1276,6 +1284,175 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     },
     [isAdminMode, seasons, activeSeason, teams, persistAdminDoc, pushToast]
+  );
+
+  const executeTeamAuction = useCallback(
+    async (params: {
+      buyerTeamId: string;
+      targetTeamId: string;
+      auctionPrice: number;
+      mode: 'swap' | 'buy_free';
+      swapBalances: boolean;
+    }): Promise<boolean> => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen Team-Auktionen durchführen.', 'red');
+        return false;
+      }
+      const { buyerTeamId, targetTeamId, mode, swapBalances } = params;
+      if (!buyerTeamId || !targetTeamId || buyerTeamId === targetTeamId) {
+        pushToast('Bitte zwei unterschiedliche Teams auswählen.', 'red');
+        return false;
+      }
+      const buyerTeam = teams.find((t) => t.id === buyerTeamId);
+      const targetTeam = teams.find((t) => t.id === targetTeamId);
+      if (!buyerTeam || !targetTeam) return false;
+
+      const cleanPrice = Math.max(0, Math.round(params.auctionPrice * 100) / 100);
+      const now = new Date().toISOString();
+
+      const sheets = loadTeamSeasonSheetsForSeason(activeSeason, teams);
+      const buyerSheet = sheets[buyerTeam.id];
+      const targetSheet = sheets[targetTeam.id];
+
+      const buyerStart = buyerSheet
+        ? buyerSheet.balanceBeforeSeason
+        : (buyerTeam.balance ?? buyerTeam.baseBudget);
+      const targetStart = targetSheet
+        ? targetSheet.balanceBeforeSeason
+        : (targetTeam.balance ?? targetTeam.baseBudget);
+
+      const buyerAfterAuction = Math.round((buyerStart - cleanPrice) * 100) / 100;
+      const nextTargetStart = swapBalances ? buyerAfterAuction : targetStart;
+      const nextBuyerStart = swapBalances ? targetStart : buyerAfterAuction;
+
+      const nextTargetPrincipal = buyerTeam.principal ?? '';
+      const nextTargetPrincipalUid = buyerTeam.principalUid ?? '';
+      const nextBuyerPrincipal = mode === 'swap' ? (targetTeam.principal ?? '') : '';
+      const nextBuyerPrincipalUid = mode === 'swap' ? (targetTeam.principalUid ?? '') : '';
+
+      const updatedTargetSheet = targetSheet
+        ? { ...targetSheet, balanceBeforeSeason: nextTargetStart }
+        : undefined;
+      const updatedBuyerSheet = buyerSheet
+        ? { ...buyerSheet, balanceBeforeSeason: nextBuyerStart }
+        : undefined;
+
+      const nextTargetBalance = updatedTargetSheet
+        ? computeEffectiveTeamFinanceSummary({
+            team: targetTeam,
+            activeSeason,
+            finances,
+            sheet: updatedTargetSheet,
+          }).balance
+        : nextTargetStart;
+      const nextBuyerBalance = updatedBuyerSheet
+        ? computeEffectiveTeamFinanceSummary({
+            team: buyerTeam,
+            activeSeason,
+            finances,
+            sheet: updatedBuyerSheet,
+          }).balance
+        : nextBuyerStart;
+
+      const updatedTargetTeam: Team = {
+        ...targetTeam,
+        principal: nextTargetPrincipal,
+        principalUid: nextTargetPrincipalUid,
+        balance: nextTargetBalance,
+        balanceBeforeSeasonBySeason: {
+          ...(targetTeam.balanceBeforeSeasonBySeason ?? {}),
+          [activeSeason.id]: nextTargetStart,
+        },
+        updatedAt: now,
+      };
+
+      const updatedBuyerTeam: Team = {
+        ...buyerTeam,
+        principal: nextBuyerPrincipal,
+        principalUid: nextBuyerPrincipalUid,
+        balance: nextBuyerBalance,
+        balanceBeforeSeasonBySeason: {
+          ...(buyerTeam.balanceBeforeSeasonBySeason ?? {}),
+          [activeSeason.id]: nextBuyerStart,
+        },
+        updatedAt: now,
+      };
+
+      const nextTeams = teams.map((t) => {
+        if (t.id === updatedTargetTeam.id) return updatedTargetTeam;
+        if (t.id === updatedBuyerTeam.id) return updatedBuyerTeam;
+        return t;
+      });
+      setTeams(nextTeams);
+
+      // Update local season cost sheets
+      if (updatedTargetSheet) sheets[updatedTargetTeam.id] = updatedTargetSheet;
+      if (updatedBuyerSheet) sheets[updatedBuyerTeam.id] = updatedBuyerSheet;
+      saveTeamSeasonSheetsForSeason(activeSeason.id, sheets);
+
+      // Swap non-driving Teamchef principalTeamId links on drivers
+      const changedDrivers: Driver[] = [];
+      const nextDrivers = drivers.map((d) => {
+        if (d.principalTeamId === buyerTeam.id) {
+          const updated: Driver = { ...d, principalTeamId: targetTeam.id, updatedAt: now };
+          changedDrivers.push(updated);
+          return updated;
+        }
+        if (d.principalTeamId === targetTeam.id) {
+          const updated: Driver = {
+            ...d,
+            principalTeamId: mode === 'swap' ? buyerTeam.id : '',
+            updatedAt: now,
+          };
+          changedDrivers.push(updated);
+          return updated;
+        }
+        return d;
+      });
+      if (changedDrivers.length > 0) {
+        setDrivers(nextDrivers);
+      }
+
+      // Swap team_principal userAccount links so logins follow the TC automatically
+      const changedAccounts: UserAccount[] = [];
+      const nextAccounts = userAccounts.map((acc) => {
+        if (acc.role !== 'team_principal') return acc;
+        if (acc.linkedTeamId === buyerTeam.id) {
+          const updated: UserAccount = { ...acc, linkedTeamId: targetTeam.id, updatedAt: now };
+          changedAccounts.push(updated);
+          return updated;
+        }
+        if (acc.linkedTeamId === targetTeam.id) {
+          const updated: UserAccount = {
+            ...acc,
+            linkedTeamId: mode === 'swap' ? buyerTeam.id : '',
+            updatedAt: now,
+          };
+          changedAccounts.push(updated);
+          return updated;
+        }
+        return acc;
+      });
+      if (changedAccounts.length > 0) {
+        setUserAccounts(nextAccounts);
+      }
+
+      await persistAdminDoc('teams', updatedTargetTeam.id, updatedTargetTeam);
+      await persistAdminDoc('teams', updatedBuyerTeam.id, updatedBuyerTeam);
+      for (const drv of changedDrivers) {
+        await persistAdminDoc('drivers', drv.id, drv);
+      }
+      for (const acc of changedAccounts) {
+        await persistAdminDoc('userAccounts', acc.uid, acc);
+      }
+
+      pushToast(
+        `Team-Auktion gebucht: ${buyerTeam.principal || buyerTeam.shortName} übernimmt ${targetTeam.name} (-${cleanPrice.toLocaleString('de-DE')} € vom Kontostand, Budget Cap unverändert)`,
+        'gold'
+      );
+      return true;
+    },
+    [isAdminMode, teams, activeSeason, finances, drivers, userAccounts, persistAdminDoc, pushToast]
   );
 
   const upsertDriver = useCallback(
@@ -3817,6 +3994,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteSeason,
         upsertTeam,
         setTeamSponsor,
+        executeTeamAuction,
         upsertDriver,
         saveDriverContract,
         terminateDriverContract,

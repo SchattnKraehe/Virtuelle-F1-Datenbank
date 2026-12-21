@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Cpu,
   FileSpreadsheet,
+  Gavel,
   Handshake,
   Landmark,
   LayoutGrid,
@@ -60,6 +61,7 @@ import {
 import { FinanceCategory, Team } from '../lib/types';
 import { CountryFlag, ModalShell, SectionHeader, TeamColorBar } from './SharedUI';
 import { TeamFinanceDetailView } from './TeamFinanceDetailView';
+import { TeamAuctionModal } from './TeamAuctionModal';
 
 type SortKey =
   | 'name'
@@ -114,6 +116,7 @@ export const TeamFinancesView: React.FC = () => {
 
   const [viewMode, setViewMode] = useState<'cards' | 'table' | 'rules'>('cards');
   const [selectedDetailTeamId, setSelectedDetailTeamId] = useState<string | null>(null);
+  const [auctionOpen, setAuctionOpen] = useState(false);
   const [teamSheets, setTeamSheets] = useState<Record<string, TeamSeasonSheet>>(() =>
     loadTeamSeasonSheetsForSeason(activeSeason, teams)
   );
@@ -360,14 +363,24 @@ export const TeamFinancesView: React.FC = () => {
         right={
           <div className="flex flex-wrap items-center gap-2">
             {isAdminMode && teams.length > 0 && (
-              <button
-                type="button"
-                onClick={() => openTxModal(teams[0].id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#06B6D4] text-[#041218] hover:bg-[#22D3EE] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Team-Buchung
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setAuctionOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#EAB308]/15 border border-[#EAB308]/45 text-[#FDE047] hover:bg-[#EAB308]/25 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Gavel className="w-3.5 h-3.5" />
+                  Team-Auktion / Kauf
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openTxModal(teams[0].id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#06B6D4] text-[#041218] hover:bg-[#22D3EE] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Team-Buchung
+                </button>
+              </>
             )}
             <div className="inline-flex items-center p-1 bg-[#12161E] border border-white/10 rounded-lg">
               <button
@@ -1185,6 +1198,82 @@ export const TeamFinancesView: React.FC = () => {
         </div>
       )}
 
+      {/* Aktuelle Team-Buchungen der Saison (inkl. automatischer Vertragsgehälter) */}
+      {(() => {
+        const seasonTeamTxs = finances
+          .filter((tx) => tx.seasonId === activeSeason.id && tx.entityType === 'team')
+          .sort((a, b) => (b.createdAt ?? b.date).localeCompare(a.createdAt ?? a.date));
+        if (seasonTeamTxs.length === 0) return null;
+        return (
+          <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#0E1218] border-b border-white/8 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-white">
+                  Team-Buchungen ({activeSeason.name})
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Vertragsgehälter, Leihen, Ausstiegsklauseln &amp; manuelle Team-Buchungen — automatisch in Budget Cap &amp; Kontostand eingerechnet
+                </p>
+              </div>
+              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                {seasonTeamTxs.length} {seasonTeamTxs.length === 1 ? 'Buchung' : 'Buchungen'}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left tabular-nums">
+                <thead className="bg-[#0A0D12] text-[11px] text-slate-400 border-b border-white/8">
+                  <tr>
+                    <th className="px-4 py-2.5 font-semibold">Datum</th>
+                    <th className="px-3 py-2.5 font-semibold">Team</th>
+                    <th className="px-3 py-2.5 font-semibold">Kategorie</th>
+                    <th className="px-3 py-2.5 font-semibold">Beschreibung</th>
+                    <th className="px-4 py-2.5 font-semibold text-right">Betrag</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/6">
+                  {seasonTeamTxs.map((tx) => {
+                    const tm = teams.find(
+                      (t) => t.id === tx.teamId || `team-${t.id}` === tx.driverId
+                    );
+                    return (
+                      <tr key={tx.id} className="hover:bg-white/[0.025]">
+                        <td className="px-4 py-2.5 font-mono text-slate-400 whitespace-nowrap">
+                          {tx.date}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            {tm && (
+                              <TeamColorBar
+                                color={tm.color}
+                                className="w-1 h-4 rounded-full shrink-0"
+                              />
+                            )}
+                            <span className="font-medium text-white">
+                              {tm?.name ?? tx.teamId ?? tx.driverId}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-[#22D3EE] whitespace-nowrap">
+                          {tx.category}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-200">{tx.description}</td>
+                        <td
+                          className={`px-4 py-2.5 text-right font-mono font-semibold whitespace-nowrap ${
+                            tx.amount >= 0 ? 'text-[#4ADE80]' : 'text-[#F87171]'
+                          }`}
+                        >
+                          {tx.amount > 0 ? `+${formatEuroFull(tx.amount)}` : formatEuroFull(tx.amount)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Kontostand Chart */}
       <div className="rounded-xl bg-[#12161E] border border-white/8 p-5">
         <h2 className="font-display text-xl font-semibold text-white mb-4">
@@ -1386,6 +1475,8 @@ export const TeamFinancesView: React.FC = () => {
           </div>
         </form>
       </ModalShell>
+
+      <TeamAuctionModal open={auctionOpen} onClose={() => setAuctionOpen(false)} />
     </div>
   );
 };
