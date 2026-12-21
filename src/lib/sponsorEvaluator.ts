@@ -57,7 +57,7 @@ export function evaluateDriverSponsorRaceGoal(
   if (!sponsor) return false;
 
   const finishedOk = !entry.dnf && !entry.dsq && entry.finishPos > 0;
-  const q2Limit = Math.min(15, Math.max(1, totalStarters - 5));
+  const q2Limit = Math.min(15, Math.max(1, totalStarters));
   const lastPos = Math.max(1, totalStarters);
   const hasAnyConfirmedPenalty = confirmedPenaltiesForDriverInRace.length > 0;
   const hasConfirmedTimePenalty = confirmedPenaltiesForDriverInRace.some(

@@ -998,7 +998,7 @@ export function evaluateTeamSponsorRaceGoal(
     .filter((e) => e.gridPos > 0)
     .map((e) => e.gridPos)
     .sort((a, b) => a - b);
-  const q2Limit = Math.min(15, Math.max(1, totalStarters - 5));
+  const q2Limit = Math.min(15, Math.max(1, totalStarters));
   const lastPos = Math.max(1, totalStarters);
 
   switch (sponsor.id) {
