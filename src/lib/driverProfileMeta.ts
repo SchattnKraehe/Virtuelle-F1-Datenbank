@@ -214,6 +214,14 @@ export const DRIVER_DNAS: DriverDnaDefinition[] = [
   },
 ];
 
+export const NO_RACE_DNA: DriverDnaDefinition = {
+  id: 'noch_kein_rennen',
+  emoji: '⏳',
+  name: 'Noch kein Rennen',
+  label: '⏳ Noch kein Rennen',
+  summary: 'Wird automatisch nach dem ersten gewerteten Rennen ermittelt',
+};
+
 export interface ComputedCareerPhase {
   phase: CareerPhaseDefinition;
   totalRaces: number;
@@ -414,17 +422,11 @@ export function computeDriverDna(
     }
   }
 
-  // Fallback when driver has no completed races yet: derive from base attributes
+  // Drivers without any completed race get a neutral status instead of a race-based DNA title
   if (entries.length === 0) {
-    const topAttr = [
-      { id: 'quali_koenig', val: driver.pace, reason: `Hohes Grundtempo (TEM ${driver.pace})` },
-      { id: 'konstant', val: driver.consistency, reason: `Starke Konstanz (KON ${driver.consistency})` },
-      { id: 'ueberholjaeger', val: driver.racecraft, reason: `Starke Rennkunst (REN ${driver.racecraft})` },
-    ].sort((a, b) => b.val - a.val)[0];
-    const dnaObj = DRIVER_DNAS.find((d) => d.id === topAttr.id) ?? DRIVER_DNAS[4];
     return {
-      dna: dnaObj,
-      reason: `${topAttr.reason} · noch keine Rennen`,
+      dna: NO_RACE_DNA,
+      reason: 'Noch kein gewertetes Rennen gefahren',
       isManual: false,
       wetRacesCount: 0,
     };

@@ -8,6 +8,7 @@ import {
   Plus,
   ShieldCheck,
   ShieldOff,
+  Trash2,
   TrendingUp,
   Trophy,
   Upload,
@@ -91,6 +92,7 @@ export const DriverProfileView: React.FC<{
     canEditDriver,
     isAdminMode,
     upsertDriver,
+    deleteDriver,
     addTransaction,
     hasPaidLicenseForSeason,
     chargeSingleDriverLicense,
@@ -100,6 +102,8 @@ export const DriverProfileView: React.FC<{
   const [editOpen, setEditOpen] = useState(false);
   const [financeOpen, setFinanceOpen] = useState(false);
   const [contractOpen, setContractOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [draft, setDraft] = useState<Driver>(driver);
   const [bookLicenseOnSave, setBookLicenseOnSave] = useState(false);
 
@@ -449,6 +453,17 @@ export const DriverProfileView: React.FC<{
               >
                 <Pencil className="w-3.5 h-3.5" />
                 <span>Bearbeiten</span>
+              </button>
+            )}
+            {isAdminMode && (
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmOpen(true)}
+                title="Fahrer dauerhaft löschen"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#EF4444]/12 border border-[#EF4444]/40 text-[#FCA5A5] hover:bg-[#EF4444]/22 hover:text-white transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Löschen</span>
               </button>
             )}
           </div>
@@ -1440,6 +1455,62 @@ export const DriverProfileView: React.FC<{
             </button>
           </div>
         </form>
+      </ModalShell>
+
+      {/* Admin Delete Driver Confirmation Modal */}
+      <ModalShell
+        open={deleteConfirmOpen}
+        onClose={() => !deleting && setDeleteConfirmOpen(false)}
+        title="Fahrer dauerhaft löschen?"
+        subtitle={`#${driver.number} · ${driver.name}`}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/35 p-3.5 flex items-start gap-2.5 text-xs text-slate-200 leading-relaxed">
+            <AlertTriangle className="w-4 h-4 text-[#FCA5A5] shrink-0 mt-0.5" />
+            <div>
+              <strong className="text-[#FCA5A5]">{driver.name}</strong> sowie zugehörige
+              Lizenz-, Finanz-, Leih-, Straf- und Rennanmelde-Einträge werden dauerhaft
+              gelöscht und erscheinen nicht erneut.
+            </div>
+          </div>
+          <p className="text-xs text-slate-400">
+            Tipp: Wenn der Fahrer nur pausiert und seine Historie erhalten bleiben soll,
+            setze ihn stattdessen über <strong>Bearbeiten</strong> auf{' '}
+            <strong>Nicht verfügbar</strong> — dann wandert er sauber in den zugeklappten
+            Reiter „Sonstige Fahrer“.
+          </p>
+          <div className="pt-1 flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setDeleteConfirmOpen(false)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-white/10 text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
+            >
+              Abbrechen
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={async () => {
+                setDeleting(true);
+                try {
+                  const ok = await deleteDriver(driver.id);
+                  if (ok) {
+                    setDeleteConfirmOpen(false);
+                    if (!embedded) onBack();
+                  }
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#EF4444] text-white hover:bg-[#DC2626] cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{deleting ? 'Wird gelöscht …' : 'Dauerhaft löschen'}</span>
+            </button>
+          </div>
+        </div>
       </ModalShell>
     </div>
   );

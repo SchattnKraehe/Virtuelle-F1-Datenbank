@@ -143,7 +143,7 @@ export const DriversView: React.FC = () => {
       racecraft: 74,
       experience: 65,
       careerPhase: '🍼 Newcomer',
-      dna: '🎯 Konstant',
+      dna: '⏳ Noch kein Rennen',
       strength: newBlank ? 'Noch nicht festgelegt' : 'Konstanz',
       balance: 100000,
       marketHistory: [{ roundLabel: 'R1', seasonId: activeSeason.id, value: 1200000, delta: 0 }],

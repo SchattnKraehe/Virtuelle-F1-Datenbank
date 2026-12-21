@@ -275,6 +275,7 @@ export interface LeagueSettings {
   settingsVersion: number;
   teamFactors: Record<string, number>;
   defaultRaceOrg?: RaceOrganizationInfo;
+  deletedDriverIds?: string[];
   updatedAt: string;
 }
 

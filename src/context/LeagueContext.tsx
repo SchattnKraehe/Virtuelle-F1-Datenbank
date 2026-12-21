@@ -248,17 +248,29 @@ function loadLocalState(): StoredLeagueState {
     if (!parsed.seasons?.length || !parsed.drivers?.length || !parsed.teams?.length) {
       return getDefaultState();
     }
+    const normalizedSettings = normalizeSettings(parsed.settings);
+    const deletedSet = new Set(normalizedSettings.deletedDriverIds ?? []);
     return {
       seasons: applySeasonStatusMigration(mergeById(INITIAL_SEASONS, parsed.seasons)).seasons,
       teams: mergeTeamCarImages(mergeById(INITIAL_TEAMS, parsed.teams)),
-      drivers: applyS03RosterMigration(mergeById(INITIAL_DRIVERS, parsed.drivers)).drivers,
+      drivers: applyS03RosterMigration(
+        mergeById(INITIAL_DRIVERS, parsed.drivers).filter((d) => !deletedSet.has(d.id))
+      ).drivers.filter((d) => !deletedSet.has(d.id)),
       races: mergeById(COMPLETED_S02_SEED_RACES, parsed.races ?? INITIAL_RACES),
-      raceRegistrations: parsed.raceRegistrations ?? INITIAL_RACE_REGISTRATIONS,
-      finances: mergeById(INITIAL_FINANCES, parsed.finances ?? []),
-      loans: parsed.loans ?? INITIAL_LOANS,
-      penalties: mergeById(S02_SEED_PENALTIES, parsed.penalties ?? INITIAL_PENALTIES),
-      licenses: healHistoricalS02Licenses(mergeById(INITIAL_LICENSES, parsed.licenses ?? [])),
-      settings: normalizeSettings(parsed.settings),
+      raceRegistrations: (parsed.raceRegistrations ?? INITIAL_RACE_REGISTRATIONS).filter(
+        (r) => !deletedSet.has(r.driverId)
+      ),
+      finances: mergeById(INITIAL_FINANCES, parsed.finances ?? []).filter(
+        (f) => f.entityType === 'team' || !deletedSet.has(f.driverId)
+      ),
+      loans: (parsed.loans ?? INITIAL_LOANS).filter((l) => !deletedSet.has(l.driverId)),
+      penalties: mergeById(S02_SEED_PENALTIES, parsed.penalties ?? INITIAL_PENALTIES).filter(
+        (p) => !deletedSet.has(p.driverId)
+      ),
+      licenses: healHistoricalS02Licenses(mergeById(INITIAL_LICENSES, parsed.licenses ?? [])).filter(
+        (l) => !deletedSet.has(l.driverId)
+      ),
+      settings: normalizedSettings,
       settingsHistory: parsed.settingsHistory ?? INITIAL_SETTINGS_HISTORY,
     };
   } catch {
@@ -369,6 +381,7 @@ interface LeagueContextValue {
   deleteSeason: (seasonId: string) => Promise<void>;
   upsertTeam: (team: Team) => Promise<void>;
   upsertDriver: (driver: Driver) => Promise<void>;
+  deleteDriver: (driverId: string) => Promise<boolean>;
   saveRace: (draft: RaceDraftInput) => Promise<void>;
   createCalendarRaces: (params: {
     seasonId: string;
@@ -657,20 +670,28 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               )
             );
           }
+          const cloudSettings = settingsDoc.exists()
+            ? normalizeSettings(settingsDoc.data() as LeagueSettings)
+            : null;
+          const deletedDriverSet = new Set(cloudSettings?.deletedDriverIds ?? []);
+
           if (!driversSnap.empty) {
             const migratedDrivers = applyS03RosterMigration(
               mergeById(
                 INITIAL_DRIVERS,
                 driversSnap.docs.map((d) => d.data() as Driver)
-              )
+              ).filter((d) => !deletedDriverSet.has(d.id))
             );
-            if (migratedDrivers.changed.length > 0) {
-              pendingDriverCloudSyncRef.current = migratedDrivers.changed;
+            const filteredChanged = migratedDrivers.changed.filter(
+              (d) => !deletedDriverSet.has(d.id)
+            );
+            if (filteredChanged.length > 0) {
+              pendingDriverCloudSyncRef.current = filteredChanged;
             }
             if (migratedDrivers.removedIds.length > 0) {
               pendingDriverRemovalsCloudSyncRef.current = migratedDrivers.removedIds;
             }
-            setDrivers(migratedDrivers.drivers);
+            setDrivers(migratedDrivers.drivers.filter((d) => !deletedDriverSet.has(d.id)));
           }
           if (!racesSnap.empty) {
             setRaces(
@@ -681,23 +702,33 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             );
           }
           if (!regSnap.empty) {
-            setRaceRegistrations(regSnap.docs.map((d) => d.data() as RaceRegistration));
+            setRaceRegistrations(
+              regSnap.docs
+                .map((d) => d.data() as RaceRegistration)
+                .filter((r) => !deletedDriverSet.has(r.driverId))
+            );
           }
           if (!finSnap.empty) {
             setFinances(
               mergeById(
                 INITIAL_FINANCES,
                 finSnap.docs.map((d) => d.data() as FinanceTransaction)
-              )
+              ).filter((f) => f.entityType === 'team' || !deletedDriverSet.has(f.driverId))
             );
           }
-          if (!loansSnap.empty) setLoans(loansSnap.docs.map((d) => d.data() as DriverLoan));
+          if (!loansSnap.empty) {
+            setLoans(
+              loansSnap.docs
+                .map((d) => d.data() as DriverLoan)
+                .filter((l) => !deletedDriverSet.has(l.driverId))
+            );
+          }
           if (!penSnap.empty) {
             setPenalties(
               mergeById(
                 S02_SEED_PENALTIES,
                 penSnap.docs.map((d) => d.data() as Penalty)
-              )
+              ).filter((p) => !deletedDriverSet.has(p.driverId))
             );
           }
           if (!licSnap.empty) {
@@ -707,7 +738,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   INITIAL_LICENSES,
                   licSnap.docs.map((d) => d.data() as License)
                 )
-              )
+              ).filter((l) => !deletedDriverSet.has(l.driverId))
             );
           }
           if (settingsDoc.exists()) setSettings(normalizeSettings(settingsDoc.data() as LeagueSettings));
@@ -1227,6 +1258,75 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pushToast(`Profil „${updated.name}“ aktualisiert`, 'cyan');
     },
     [drivers, teams, isCloudAdmin, cloudConnected, user, persistAdminDoc, pushToast]
+  );
+
+  const deleteDriver = useCallback(
+    async (driverId: string): Promise<boolean> => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen Fahrer dauerhaft löschen.', 'red');
+        return false;
+      }
+      const target = drivers.find((d) => d.id === driverId);
+      if (!target) return false;
+
+      const nowIso = new Date().toISOString();
+      const nextDeletedIds = Array.from(
+        new Set([...(settings.deletedDriverIds ?? []), driverId])
+      );
+      const nextSettings: LeagueSettings = {
+        ...settings,
+        deletedDriverIds: nextDeletedIds,
+        updatedAt: nowIso,
+      };
+
+      const relatedLicIds = licenses.filter((l) => l.driverId === driverId).map((l) => l.id);
+      const relatedFinIds = finances
+        .filter((f) => f.entityType !== 'team' && f.driverId === driverId)
+        .map((f) => f.id);
+      const relatedLoanIds = loans.filter((l) => l.driverId === driverId).map((l) => l.id);
+      const relatedPenIds = penalties.filter((p) => p.driverId === driverId).map((p) => p.id);
+      const relatedRegIds = raceRegistrations
+        .filter((r) => r.driverId === driverId)
+        .map((r) => r.id);
+
+      setSettings(nextSettings);
+      setDrivers((prev) => prev.filter((d) => d.id !== driverId));
+      setLicenses((prev) => prev.filter((l) => l.driverId !== driverId));
+      setFinances((prev) => prev.filter((f) => f.entityType === 'team' || f.driverId !== driverId));
+      setLoans((prev) => prev.filter((l) => l.driverId !== driverId));
+      setPenalties((prev) => prev.filter((p) => p.driverId !== driverId));
+      setRaceRegistrations((prev) => prev.filter((r) => r.driverId !== driverId));
+      setSelectedDriverId((curr) => (curr === driverId ? null : curr));
+
+      const ops: Array<
+        | { type: 'set'; col: string; id: string; data: unknown }
+        | { type: 'delete'; col: string; id: string }
+      > = [
+        { type: 'set', col: 'settings', id: 'league', data: nextSettings },
+        { type: 'delete', col: 'drivers', id: driverId },
+        ...relatedLicIds.map((id) => ({ type: 'delete' as const, col: 'licenses', id })),
+        ...relatedFinIds.map((id) => ({ type: 'delete' as const, col: 'finances', id })),
+        ...relatedLoanIds.map((id) => ({ type: 'delete' as const, col: 'loans', id })),
+        ...relatedPenIds.map((id) => ({ type: 'delete' as const, col: 'penalties', id })),
+        ...relatedRegIds.map((id) => ({ type: 'delete' as const, col: 'raceRegistrations', id })),
+      ];
+      await commitFirestoreOps(ops, 'deleteDriver');
+
+      pushToast(`Fahrer „${target.name}“ dauerhaft gelöscht`, 'cyan');
+      return true;
+    },
+    [
+      isAdminMode,
+      drivers,
+      settings,
+      licenses,
+      finances,
+      loans,
+      penalties,
+      raceRegistrations,
+      commitFirestoreOps,
+      pushToast,
+    ]
   );
 
   const saveRace = useCallback(
@@ -3122,6 +3222,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteSeason,
         upsertTeam,
         upsertDriver,
+        deleteDriver,
         saveRace,
         createCalendarRaces,
         updateRaceWeather,
