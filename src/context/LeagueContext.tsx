@@ -39,6 +39,11 @@ import {
 import { applyS03RosterMigration } from '../lib/s03RosterMigration';
 import { getSponsorById } from '../lib/sponsors';
 import {
+  getTeamSponsorByName,
+  loadTeamSeasonSheetsForSeason,
+  saveTeamSeasonSheetsForSeason,
+} from '../lib/teamFinancesRules';
+import {
   calculateRacePerformance,
   computeDiv2AdjustedMarketValues,
   getPointsForPosition,
@@ -382,6 +387,7 @@ interface LeagueContextValue {
   upsertSeason: (season: Season) => Promise<void>;
   deleteSeason: (seasonId: string) => Promise<void>;
   upsertTeam: (team: Team) => Promise<void>;
+  setTeamSponsor: (teamId: string, sponsorName: string, seasonId?: string) => Promise<void>;
   upsertDriver: (driver: Driver) => Promise<void>;
   saveDriverContract: (driverId: string, contract: DriverContract) => Promise<boolean>;
   terminateDriverContract: (params: {
@@ -1216,6 +1222,62 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [persistAdminDoc, pushToast]
   );
 
+  const setTeamSponsor = useCallback(
+    async (teamId: string, sponsorName: string, seasonId?: string) => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen Team-Sponsoren ändern.', 'red');
+        return;
+      }
+      const targetSeason = seasons.find((s) => s.id === (seasonId ?? activeSeason.id)) ?? activeSeason;
+      const team = teams.find((t) => t.id === teamId);
+      if (!team) return;
+
+      const trimmed = sponsorName.trim();
+      const rule = trimmed && trimmed !== '—' ? getTeamSponsorByName(trimmed) : undefined;
+      const normalizedName = rule ? rule.name : '';
+      const now = new Date().toISOString();
+
+      const updated: Team = {
+        ...team,
+        sponsorBySeason: {
+          ...(team.sponsorBySeason ?? {}),
+          [targetSeason.id]: normalizedName,
+        },
+        updatedAt: now,
+      };
+
+      const nextTeams = teams.map((t) => (t.id === updated.id ? updated : t));
+      setTeams(nextTeams);
+
+      // Keep local Team Cost Sheet synchronized with Firestore selection
+      const sheets = loadTeamSeasonSheetsForSeason(targetSeason, nextTeams);
+      if (sheets[team.id]) {
+        sheets[team.id] = {
+          ...sheets[team.id],
+          divisions: sheets[team.id].divisions.map((div) =>
+            div.division === 1 || sheets[team.id].divisions.length === 1
+              ? {
+                  ...div,
+                  sponsorName: rule ? rule.name : '—',
+                  sponsorUpfront: rule ? rule.upfrontPayment : 0,
+                }
+              : div
+          ),
+        };
+        saveTeamSeasonSheetsForSeason(targetSeason.id, sheets);
+      }
+
+      await persistAdminDoc('teams', updated.id, updated);
+      pushToast(
+        rule
+          ? `Team-Sponsor für ${team.name} (${targetSeason.code}): ${rule.name}`
+          : `Team-Sponsor für ${team.name} (${targetSeason.code}) entfernt`,
+        'cyan'
+      );
+    },
+    [isAdminMode, seasons, activeSeason, teams, persistAdminDoc, pushToast]
+  );
+
   const upsertDriver = useCallback(
     async (driver: Driver) => {
       const normalizedTeamId = driver.status === 'Teamfahrer' ? driver.teamId : '';
@@ -1407,11 +1469,15 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setDrivers((prev) => prev.map((d) => (d.id === updatedDriver.id ? updatedDriver : d)));
 
-      if (txsToUpsert.length > 0) {
+      const removeSponsorTx = Boolean(newSponsor === 0 && existingSponsorTx);
+
+      if (txsToUpsert.length > 0 || removeSponsorTx) {
         setFinances((prev) => {
+          const filtered = removeSponsorTx ? prev.filter((f) => f.id !== txDriverSponsorId) : prev;
+          if (txsToUpsert.length === 0) return filtered;
           const map = new Map(txsToUpsert.map((tx) => [tx.id, tx]));
-          const replaced = prev.map((f) => map.get(f.id) ?? f);
-          const existingIds = new Set(prev.map((f) => f.id));
+          const replaced = filtered.map((f) => map.get(f.id) ?? f);
+          const existingIds = new Set(filtered.map((f) => f.id));
           const added = txsToUpsert.filter((tx) => !existingIds.has(tx.id));
           return [...added, ...replaced];
         });
@@ -1454,6 +1520,9 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       for (const tx of txsToUpsert) {
         await persistAdminDoc('finances', tx.id, tx);
       }
+      if (removeSponsorTx) {
+        await removeAdminDoc('finances', txDriverSponsorId);
+      }
       for (const tm of teamsToPersist) {
         await persistAdminDoc('teams', tm.id, tm);
       }
@@ -1476,7 +1545,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return true;
     },
-    [isAdminMode, drivers, teams, finances, activeSeason, persistAdminDoc, pushToast]
+    [isAdminMode, drivers, teams, finances, activeSeason, persistAdminDoc, removeAdminDoc, pushToast]
   );
 
   const terminateDriverContract = useCallback(
@@ -3747,6 +3816,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         upsertSeason,
         deleteSeason,
         upsertTeam,
+        setTeamSponsor,
         upsertDriver,
         saveDriverContract,
         terminateDriverContract,

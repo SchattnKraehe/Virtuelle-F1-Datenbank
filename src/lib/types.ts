@@ -33,6 +33,7 @@ export interface Team {
   principalUid?: string; // optional linked Firebase UID for team principal login
   carImageUrl?: string; // 3/4 F1 team car render (Fahrer page)
   carSideImageUrl?: string; // side-profile F1 team car render (WM & KWM tables)
+  sponsorBySeason?: Record<string, string>; // key = seasonId -> Team-Sponsor name (e.g. "DISCORD")
   updatedAt?: string;
 }
 
@@ -307,6 +308,7 @@ export type NavRoute =
   | 'loans'
   | 'finances'
   | 'teamFinances'
+  | 'sponsors'
   | 'penalties'
   | 'calendar'
   | 'licenses'

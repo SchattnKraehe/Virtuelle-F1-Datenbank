@@ -253,7 +253,7 @@ export const TeamFinanceDetailView: React.FC<TeamFinanceDetailViewProps> = ({
   onSyncToTeamAccount,
   onBack,
 }) => {
-  const { isAdminMode, races, penalties, drivers, activeSeason } = useLeague();
+  const { isAdminMode, races, penalties, drivers, activeSeason, setTeamSponsor } = useLeague();
   const [selectedDiv, setSelectedDiv] = useState<1 | 2>(1);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
@@ -813,6 +813,9 @@ export const TeamFinanceDetailView: React.FC<TeamFinanceDetailViewProps> = ({
                             ? sponsorRule.upfrontPayment
                             : 0;
                         });
+                        if (d.division === 1 || sheet.divisions.length === 1) {
+                          void setTeamSponsor(team.id, nextName === '—' ? '' : nextName, activeSeason.id);
+                        }
                       }}
                       className="bg-[#0A0D12] border border-white/15 rounded px-1.5 py-0.5 text-white text-xs"
                     >

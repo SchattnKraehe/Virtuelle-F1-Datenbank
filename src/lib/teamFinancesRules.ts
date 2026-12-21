@@ -773,7 +773,7 @@ export function saveTeamSeasonSheets(sheets: Record<string, TeamSeasonSheet>): v
 /** Lädt alle Team-Kostenbögen für die aktive Saison (mit automatischer Pre-Season-Befüllung ab 03/26) */
 export function loadTeamSeasonSheetsForSeason(
   season: Season,
-  teams?: Array<Pick<Team, 'id' | 'name' | 'baseBudget' | 'balance'>>
+  teams?: Array<Pick<Team, 'id' | 'name' | 'baseBudget' | 'balance' | 'sponsorBySeason'>>
 ): Record<string, TeamSeasonSheet> {
   const allSaved = readAllSavedSeasonSheets();
   const s02Base = loadTeamSeasonSheets();
@@ -786,8 +786,31 @@ export function loadTeamSeasonSheetsForSeason(
     }
   }
 
+  const applyCloudTeamSponsors = (target: Record<string, TeamSeasonSheet>) => {
+    if (!teams) return target;
+    for (const t of teams) {
+      if (!t.sponsorBySeason || !Object.prototype.hasOwnProperty.call(t.sponsorBySeason, season.id)) {
+        continue;
+      }
+      const sheet = target[t.id];
+      if (!sheet) continue;
+      const rawName = (t.sponsorBySeason[season.id] ?? '').trim();
+      const rule = getTeamSponsorByName(rawName);
+      const nextName = rule ? rule.name : '—';
+      const nextUpfront = rule ? rule.upfrontPayment : 0;
+      const cloned = cloneSheet(sheet);
+      cloned.divisions = cloned.divisions.map((div) =>
+        div.division === 1 || cloned.divisions.length === 1
+          ? { ...div, sponsorName: nextName, sponsorUpfront: nextUpfront }
+          : div
+      );
+      target[t.id] = cloned;
+    }
+    return target;
+  };
+
   if (season.id === 's02-26') {
-    return s02Base;
+    return applyCloudTeamSponsors(s02Base);
   }
 
   const result: Record<string, TeamSeasonSheet> = {};
@@ -815,7 +838,7 @@ export function loadTeamSeasonSheetsForSeason(
     }
   }
 
-  return result;
+  return applyCloudTeamSponsors(result);
 }
 
 export function saveTeamSeasonSheetsForSeason(

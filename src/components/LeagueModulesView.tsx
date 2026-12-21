@@ -26,10 +26,12 @@ import {
   isPastRegistrationDeadline,
 } from '../lib/calculations';
 import {
+  TEAM_SPONSORS,
   computeEffectiveTeamFinanceSummary,
   computePlannedOperatingCosts,
   loadTeamSeasonSheetsForSeason,
 } from '../lib/teamFinancesRules';
+import { resolveTeamSponsorName } from '../lib/sponsorEvaluator';
 import { Driver, DriverLoan, DriverSeasonRole, License, Penalty, Team } from '../lib/types';
 import {
   CollapsibleDriverSection,
@@ -460,11 +462,13 @@ export const TeamsView: React.FC = () => {
     loanAndRegisterDriver,
     updateRaceDeadline,
     upsertTeam,
+    setTeamSponsor,
   } = useLeague();
 
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
   const [principalName, setPrincipalName] = useState('');
   const [principalUid, setPrincipalUid] = useState('');
+  const [teamSponsorDraft, setTeamSponsorDraft] = useState('');
   const [regModalTeam, setRegModalTeam] = useState<Team | null>(null);
   const [regTab, setRegTab] = useState<'roster' | 'loan'>('roster');
   const [selectedRaceId, setSelectedRaceId] = useState<string>('');
@@ -508,16 +512,27 @@ export const TeamsView: React.FC = () => {
     setEditingTeam(team);
     setPrincipalName(team.principal ?? '');
     setPrincipalUid(team.principalUid ?? '');
+    setTeamSponsorDraft(resolveTeamSponsorName(team, activeSeason.id, seasonTeamSheets[team.id]));
   };
 
   const handleSaveTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTeam) return;
+    const prevSponsor = resolveTeamSponsorName(editingTeam, activeSeason.id, seasonTeamSheets[editingTeam.id]);
+    const nextSponsor = teamSponsorDraft.trim();
+    const updatedSponsorMap =
+      nextSponsor !== prevSponsor
+        ? { ...(editingTeam.sponsorBySeason ?? {}), [activeSeason.id]: nextSponsor }
+        : editingTeam.sponsorBySeason;
     await upsertTeam({
       ...editingTeam,
       principal: principalName.trim(),
       principalUid: principalUid.trim(),
+      sponsorBySeason: updatedSponsorMap,
     });
+    if (nextSponsor !== prevSponsor) {
+      await setTeamSponsor(editingTeam.id, nextSponsor, activeSeason.id);
+    }
     setEditingTeam(null);
   };
 
@@ -651,12 +666,23 @@ export const TeamsView: React.FC = () => {
                           type="button"
                           onClick={() => openEditTeamModal(team)}
                           className="p-0.5 text-slate-500 hover:text-[#EAB308] cursor-pointer shrink-0"
-                          title="Teamchef bearbeiten"
+                          title="Teamchef & Sponsor bearbeiten"
                         >
                           <Pencil className="w-3 h-3" />
                         </button>
                       )}
                     </div>
+                    {(() => {
+                      const spName = resolveTeamSponsorName(team, activeSeason.id, seasonTeamSheets[team.id]);
+                      return (
+                        <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                          Team-Sponsor:{' '}
+                          <span className={spName ? 'font-medium text-[#FDE047]' : 'text-slate-500'}>
+                            {spName || 'Noch keiner'}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
                 {isAdminMode && (
@@ -1253,12 +1279,12 @@ export const TeamsView: React.FC = () => {
         )}
       </ModalShell>
 
-      {/* Admin Edit Teamchef Modal */}
+      {/* Admin Edit Teamchef & Team-Sponsor Modal */}
       <ModalShell
         open={Boolean(editingTeam)}
         onClose={() => setEditingTeam(null)}
-        title={editingTeam ? `Teamchef bearbeiten · ${editingTeam.name}` : 'Teamchef bearbeiten'}
-        subtitle="Der Name erscheint überall direkt beim Teamnamen"
+        title={editingTeam ? `Team bearbeiten · ${editingTeam.name}` : 'Team bearbeiten'}
+        subtitle={`Teamchef & Team-Sponsor (${activeSeason.name})`}
         maxWidth="max-w-md"
       >
         <form onSubmit={handleSaveTeam} className="space-y-4">
@@ -1270,6 +1296,23 @@ export const TeamsView: React.FC = () => {
               placeholder="z. B. T. Wolff"
               className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/12 text-white focus:outline-none focus:border-[#06B6D4]"
             />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">
+              Team-Sponsor ({activeSeason.name})
+            </label>
+            <select
+              value={teamSponsorDraft}
+              onChange={(e) => setTeamSponsorDraft(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/12 text-white focus:outline-none focus:border-[#06B6D4]"
+            >
+              <option value="">— Kein Team-Sponsor —</option>
+              {TEAM_SPONSORS.map((s) => (
+                <option key={s.id} value={s.name}>
+                  {s.name} · Sofort {formatCurrency(s.upfrontPayment)} · Saisonziel: {s.seasonGoal}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="block text-xs text-slate-400 mb-1">

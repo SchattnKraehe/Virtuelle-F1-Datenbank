@@ -21,6 +21,7 @@ import {
 import { RacesView } from './components/RacesAndCalendarView';
 import { SettingsAndSeasonsView } from './components/SettingsAndSeasonsView';
 import { AppErrorBoundary } from './components/SharedUI';
+import { SponsorTrackerView } from './components/SponsorTrackerView';
 import { ConstructorStandingsView, DriverStandingsView } from './components/StandingsView';
 import { TeamFinancesView } from './components/TeamFinancesView';
 import { LeagueProvider, useLeague } from './context/LeagueContext';
@@ -55,6 +56,8 @@ const RouteContent: React.FC = () => {
       return <DriverFinancesView />;
     case 'teamFinances':
       return <TeamFinancesView />;
+    case 'sponsors':
+      return <SponsorTrackerView />;
     case 'penalties':
       return <PenaltiesView />;
     case 'licenses':

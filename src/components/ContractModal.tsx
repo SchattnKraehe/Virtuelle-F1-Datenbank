@@ -209,10 +209,6 @@ export const ContractModal: React.FC<ContractModalProps> = ({
       );
       return;
     }
-    if (!sponsorId) {
-      setError('Bitte einen Sponsor auswählen (Pflichtbestandteil).');
-      return;
-    }
     const autoExtend = autoExtendEnabled ? parseCondition(autoMinPts, autoMaxPos, autoMinRaces) : undefined;
     if (autoExtendEnabled && !autoExtend) {
       setError('Bitte mindestens eine Bedingung für die automatische Verlängerung angeben.');
@@ -236,7 +232,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
       severance: cleanSeverance,
       isTeamPrincipal,
       releaseClause: isTeamPrincipal ? undefined : cleanRelease,
-      sponsorId,
+      sponsorId: sponsorId || undefined,
       bonusEnabled,
       bonusAmount: bonusEnabled ? cleanBonusAmount : undefined,
       bonusConditions: bonusEnabled ? bonusConditions : undefined,
@@ -419,7 +415,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                 </div>
               </div>
 
-              {selectedSponsor && (
+              {selectedSponsor ? (
                 <div className="rounded-xl bg-[#DC2626]/12 border border-[#EF4444]/40 p-4 space-y-2.5">
                   <div className="flex items-center justify-between gap-3 border-b border-[#EF4444]/25 pb-2">
                     <div className="flex items-center gap-2 text-white font-display text-xl font-bold">
@@ -448,6 +444,19 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                     <div><span className="text-slate-400">Saisonziel:</span> {selectedSponsor.seasonGoal}</div>
                     <div><span className="text-slate-400">Rennziele:</span> {selectedSponsor.raceGoals.join(' · ')}</div>
                   </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[#090E13] border border-white/[0.08] px-4 py-3 text-xs text-slate-400 flex items-center justify-between gap-2">
+                  <span>Kein Fahrersponsor hinterlegt — kann jederzeit vor dem Rennen nachgetragen werden.</span>
+                  {isAdminMode && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing(true)}
+                      className="text-[#22D3EE] hover:underline font-medium shrink-0 cursor-pointer"
+                    >
+                      Sponsor nachtragen
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1064,16 +1073,17 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                 )}
               </div>
 
-              {/* Sponsorwahl */}
+              {/* Sponsorwahl (optional) */}
               <div className="space-y-2.5">
-                <label className="block text-xs text-slate-400">Sponsor auswählen *</label>
+                <label className="block text-xs text-slate-400">
+                  Sponsor auswählen (optional — kann auch später vor dem Rennen nachgetragen werden)
+                </label>
                 <select
-                  required
                   value={sponsorId}
                   onChange={(e) => setSponsorId(e.target.value)}
                   className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/12 text-white"
                 >
-                  <option value="">— Sponsor wählen —</option>
+                  <option value="">— Kein Sponsor (noch offen / ohne Sponsor) —</option>
                   {CONTRACT_SPONSORS.map((sp) => (
                     <option key={sp.id} value={sp.id}>
                       {sp.name} · Gesamt {formatCurrency(sp.totalValue)} (Sofort {formatCurrency(sp.instantPayment)})
