@@ -410,15 +410,18 @@ interface LeagueContextValue {
   upsertLicense: (license: License) => Promise<void>;
   settleSeasonEndLicenses: (
     seasonId: string,
-    roleSelection?: Record<string, DriverSeasonRole>
+    roleSelection?: Record<string, DriverSeasonRole>,
+    feeSelection?: Record<string, number>
   ) => Promise<boolean>;
   revertSeasonLicenseBookings: (
-    seasonId?: string | 'ALL'
+    seasonId?: string | 'ALL',
+    options?: { markResetTagOnS03?: boolean; restoreOfficial02Balances?: boolean }
   ) => Promise<{ revertedCount: number; refundedTotal: number }>;
   chargeSingleDriverLicense: (
     driverId: string,
     seasonId: string,
-    roleOverride?: 'Stammfahrer' | 'Ersatzfahrer'
+    roleOverride?: 'Stammfahrer' | 'Ersatzfahrer',
+    feeOverride?: number
   ) => Promise<boolean>;
   hasPaidLicenseForSeason: (driverId: string, seasonId: string) => boolean;
   toggleDriverLicense: (driverId: string, seasonId: string) => Promise<void>;
@@ -498,6 +501,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const pendingDriverCloudSyncRef = useRef<Driver[]>([]);
   const pendingDriverRemovalsCloudSyncRef = useRef<string[]>([]);
   const didSyncDriverMigrationRef = useRef(false);
+  const didAutoResetS03LicensesRef = useRef(false);
 
   const pushToast = useCallback((text: string, tone: 'cyan' | 'gold' | 'red' = 'cyan') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -905,22 +909,24 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const toggleAdminMode = useCallback(() => {
+    if (!isCloudAdmin) {
+      pushToast('Nur für verifizierte Admins verfügbar.', 'red');
+      return;
+    }
     if (role === 'admin') {
       setRole('visitor');
       pushToast('Ansichtsmodus: Besucher', 'cyan');
     } else {
       setRole('admin');
-      pushToast(
-        isCloudAdmin
-          ? 'Bearbeiten: Admin (Cloud-Speicherung aktiv)'
-          : 'Bearbeiten: Admin (Vorschau lokal aktiv)',
-        'gold'
-      );
+      pushToast('Bearbeiten: Admin (Cloud-Speicherung aktiv)', 'gold');
     }
   }, [role, isCloudAdmin, pushToast]);
 
   const setDemoRole = useCallback(
     (nextRole: UserRole, driverId?: string, teamId?: string) => {
+      if (!isCloudAdmin) {
+        return;
+      }
       setRole(nextRole);
       setActiveDriverId(nextRole === 'driver' ? driverId ?? drivers[0]?.id ?? null : null);
       setActiveTeamId(nextRole === 'team_principal' ? teamId ?? teams[0]?.id ?? null : null);
@@ -941,7 +947,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushToast('Besucher-Modus aktiv (nur Lesen)', 'cyan');
       }
     },
-    [drivers, teams, pushToast]
+    [isCloudAdmin, drivers, teams, pushToast]
   );
 
   const loginWithGoogle = useCallback(async () => {
@@ -2190,27 +2196,49 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [finances, licenses]
   );
 
+  const S03_LICENSE_RESET_TAG = 's03-license-reset-balances-2026-12-21';
+
   const revertSeasonLicenseBookings = useCallback(
-    async (seasonId: string | 'ALL' = 'ALL') => {
+    async (
+      seasonId: string | 'ALL' = 'ALL',
+      options?: { markResetTagOnS03?: boolean; restoreOfficial02Balances?: boolean }
+    ) => {
       const targetTxs = finances.filter(
         (tx) =>
           tx.category === 'Lizenzkosten' &&
           (seasonId === 'ALL' ? true : tx.seasonId === seasonId)
       );
 
+      const completedSeasonIds = new Set(
+        races.filter((r) => r.status === 'completed' && r.results.length > 0).map((r) => r.seasonId)
+      );
+
       const affectedSeasonIds = new Set<string>();
       targetTxs.forEach((tx) => affectedSeasonIds.add(tx.seasonId));
-      if (seasonId !== 'ALL') {
-        const specificSeason = seasons.find((s) => s.id === seasonId);
-        if (specificSeason?.licenseSettled) affectedSeasonIds.add(specificSeason.id);
-      } else {
-        seasons.forEach((s) => {
-          if (s.licenseSettled) affectedSeasonIds.add(s.id);
-        });
-      }
 
-      if (targetTxs.length === 0 && affectedSeasonIds.size === 0) {
-        pushToast('Keine Lizenz-Buchungen zum Rückgängigmachen gefunden', 'cyan');
+      const targetSeasons =
+        seasonId === 'ALL'
+          ? seasons
+          : seasons.filter((s) => s.id === seasonId);
+
+      targetSeasons.forEach((s) => {
+        if (s.licenseSettled) affectedSeasonIds.add(s.id);
+        const isUnstarted = !completedSeasonIds.has(s.id);
+        if (isUnstarted) {
+          const hasPaidLic = licenses.some((l) => l.seasonId === s.id && l.feePaid === true);
+          const hasLicensedDrivers =
+            (s.id === activeSeason.id || s.id === 's03-26') &&
+            drivers.some((d) => d.licensed !== false);
+          if (hasPaidLic || hasLicensedDrivers || (options?.markResetTagOnS03 && s.id === 's03-26')) {
+            affectedSeasonIds.add(s.id);
+          }
+        }
+      });
+
+      if (targetTxs.length === 0 && affectedSeasonIds.size === 0 && !options?.restoreOfficial02Balances) {
+        if (!options?.markResetTagOnS03) {
+          pushToast('Keine Lizenz-Buchungen zum Rückgängigmachen gefunden', 'cyan');
+        }
         return { revertedCount: 0, refundedTotal: 0 };
       }
 
@@ -2225,16 +2253,38 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const txIdsToDelete = new Set(targetTxs.map((t) => t.id));
 
-      const completedSeasonIds = new Set(
-        races.filter((r) => r.status === 'completed' && r.results.length > 0).map((r) => r.seasonId)
-      );
       const revertingUnstartedActive =
-        affectedSeasonIds.has(activeSeason.id) && !completedSeasonIds.has(activeSeason.id);
+        (!completedSeasonIds.has(activeSeason.id) &&
+          (affectedSeasonIds.has(activeSeason.id) || seasonId === 'ALL')) ||
+        (!completedSeasonIds.has('s03-26') && affectedSeasonIds.has('s03-26'));
+
+      // Exact official post-02/26 balances from the league finance sheet (INITIAL_DRIVERS + new S03 rookies at 10M)
+      const officialBalancesById = new Map<string, { balance: number; balanceBeforeSeason?: number }>();
+      if (options?.restoreOfficial02Balances) {
+        INITIAL_DRIVERS.forEach((seedDrv) => {
+          officialBalancesById.set(seedDrv.id, {
+            balance: seedDrv.balance,
+            balanceBeforeSeason: seedDrv.balanceBeforeSeason,
+          });
+        });
+        ['d-ecki15x', 'd-wrl-leon', 'd-sr-martim'].forEach((rookieId) => {
+          officialBalancesById.set(rookieId, {
+            balance: 10_000_000,
+            balanceBeforeSeason: 10_000_000,
+          });
+        });
+      }
 
       const updatedDrivers: Driver[] = [];
       const nextDrivers = drivers.map((drv) => {
         const refund = refundByDriver.get(drv.id) ?? 0;
-        if (refund <= 0 && !revertingUnstartedActive) return drv;
+        const officialBal = officialBalancesById.get(drv.id);
+        const nextBalance = officialBal ? officialBal.balance : drv.balance + refund;
+        const nextBalanceBeforeSeason = officialBal?.balanceBeforeSeason ?? drv.balanceBeforeSeason;
+        const balanceChanged =
+          nextBalance !== drv.balance || nextBalanceBeforeSeason !== drv.balanceBeforeSeason;
+
+        if (!balanceChanged && !revertingUnstartedActive) return drv;
         const nextLicensed = revertingUnstartedActive
           ? false
           : drv.id === 'd-taikudo'
@@ -2242,11 +2292,14 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : true;
         const nextDrv: Driver = {
           ...drv,
-          balance: drv.balance + refund,
+          balance: nextBalance,
+          ...(nextBalanceBeforeSeason !== undefined
+            ? { balanceBeforeSeason: nextBalanceBeforeSeason }
+            : {}),
           licensed: nextLicensed,
           updatedAt: nowIso,
         };
-        if (refund > 0 || drv.licensed !== nextLicensed) {
+        if (balanceChanged || drv.licensed !== nextLicensed) {
           updatedDrivers.push(nextDrv);
         }
         return nextDrv;
@@ -2279,7 +2332,8 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const updatedSeasons: Season[] = [];
       const nextSeasons = seasons.map((s) => {
-        if (!affectedSeasonIds.has(s.id)) return s;
+        const shouldMarkTag = Boolean(options?.markResetTagOnS03 && s.id === 's03-26');
+        if (!affectedSeasonIds.has(s.id) && !shouldMarkTag) return s;
         const {
           licenseSettledAt: _removedAt,
           licenseSettledCount: _removedCount,
@@ -2288,6 +2342,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const unlocked: Season = {
           ...restSeason,
           licenseSettled: false,
+          ...(shouldMarkTag ? { licenseResetTag: S03_LICENSE_RESET_TAG } : {}),
           updatedAt: nowIso,
         };
         updatedSeasons.push(unlocked);
@@ -2311,7 +2366,11 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await commitFirestoreOps(ops, 'revertSeasonLicenseBookings');
 
       pushToast(
-        `Lizenz-Buchungen rückgängig gemacht: ${targetTxs.length} Buchungen entfernt · ${refundedTotal.toLocaleString('de-DE')} € zurückerstattet · Neu-Buchung entsperrt`,
+        options?.restoreOfficial02Balances
+          ? 'Lizenzen zurückgesetzt & offizielle Kontostände nach 02/26 wiederhergestellt'
+          : targetTxs.length > 0
+            ? `Lizenzen zurückgesetzt: ${targetTxs.length} Buchungen entfernt · ${refundedTotal.toLocaleString('de-DE')} € zurückerstattet · Neu-Buchung entsperrt`
+            : 'Lizenzen für die neue Saison wurden zurückgesetzt & zur Neu-Buchung entsperrt',
         'gold'
       );
       return { revertedCount: targetTxs.length, refundedTotal };
@@ -2319,8 +2378,25 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [finances, seasons, drivers, licenses, races, activeSeason.id, commitFirestoreOps, pushToast]
   );
 
+  // One-time Cloud Admin license reset + official post-02/26 balance restore (guarded permanently by seasons/s03-26.licenseResetTag)
+  useEffect(() => {
+    if (!isCloudAdmin || !cloudConnected || !cloudSynced) return;
+    if (didAutoResetS03LicensesRef.current) return;
+    const s03 = seasons.find((s) => s.id === 's03-26');
+    if (!s03 || s03.licenseResetTag === S03_LICENSE_RESET_TAG) return;
+    didAutoResetS03LicensesRef.current = true;
+    void revertSeasonLicenseBookings('ALL', {
+      markResetTagOnS03: true,
+      restoreOfficial02Balances: true,
+    });
+  }, [isCloudAdmin, cloudConnected, cloudSynced, seasons, revertSeasonLicenseBookings]);
+
   const settleSeasonEndLicenses = useCallback(
-    async (seasonId: string, roleSelection?: Record<string, DriverSeasonRole>) => {
+    async (
+      seasonId: string,
+      roleSelection?: Record<string, DriverSeasonRole>,
+      feeSelection?: Record<string, number>
+    ) => {
       const seasonObj = seasons.find((s) => s.id === seasonId) ?? activeSeason;
 
       // Hard double-booking protection
@@ -2358,9 +2434,20 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? 'Stammfahrer'
             : 'Ersatzfahrer');
 
+        const defaultFee =
+          seasonObj.divisionCount === 1
+            ? seasonObj.licenseCostByDivision?.['1'] ?? 5000000
+            : seasonObj.licenseCostByDivision?.[String(drv.division)] ??
+              (drv.division === 1 ? 5000000 : 2500000);
+        const pickedFee = feeSelection?.[drv.id];
         const fee =
-          seasonObj.licenseCostByDivision?.[String(drv.division)] ??
-          (drv.division === 1 ? 5000000 : 2500000);
+          typeof pickedFee === 'number' && pickedFee >= 0 ? pickedFee : defaultFee;
+        const feeTariffLabel =
+          fee >= 5000000
+            ? 'Div 1 · 5 Mio. €'
+            : fee === 2500000
+            ? 'Div 2 · 2,5 Mio. €'
+            : `${fee.toLocaleString('de-DE')} €`;
         const existingLic = licenses.find(
           (l) => l.driverId === drv.id && l.seasonId === seasonObj.id
         );
@@ -2418,7 +2505,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             seasonId: seasonObj.id,
             category: 'Lizenzkosten',
             amount: -fee,
-            description: `Lizenzgebühr ${seasonObj.name} (${pickedRole} · Div ${drv.division})`,
+            description: `Lizenzgebühr ${seasonObj.name} (${pickedRole} · ${feeTariffLabel})`,
             date: dateStr,
             createdAt: nowIso,
           });
@@ -2426,7 +2513,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             id: licenseDocId,
             seasonId: seasonObj.id,
             driverId: drv.id,
-            tier: drv.division === 1 ? 'Superlizenz A' : 'Lizenz B',
+            tier: fee >= 5000000 ? 'Superlizenz A' : 'Lizenz B',
             penaltyPoints: existingLic?.penaltyPoints ?? 0,
             cost: fee,
             feePaid: true,
@@ -2502,7 +2589,8 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (
       driverId: string,
       seasonId: string,
-      roleOverride?: 'Stammfahrer' | 'Ersatzfahrer'
+      roleOverride?: 'Stammfahrer' | 'Ersatzfahrer',
+      feeOverride?: number
     ) => {
       const drv = drivers.find((d) => d.id === driverId);
       if (!drv) return false;
@@ -2513,9 +2601,14 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return false;
       }
 
+      const defaultFee =
+        seasonObj.divisionCount === 1
+          ? seasonObj.licenseCostByDivision?.['1'] ?? 5000000
+          : seasonObj.licenseCostByDivision?.[String(drv.division)] ??
+            (drv.division === 1 ? 5000000 : 2500000);
       const fee =
-        seasonObj.licenseCostByDivision?.[String(drv.division)] ??
-        (drv.division === 1 ? 5000000 : 2500000);
+        typeof feeOverride === 'number' && feeOverride >= 0 ? feeOverride : defaultFee;
+      const feeTariffLabel = fee >= 5000000 ? 'Div 1 · 5 Mio. €' : fee === 2500000 ? 'Div 2 · 2,5 Mio. €' : `${fee.toLocaleString('de-DE')} €`;
 
       if (drv.balance < fee) {
         pushToast(
@@ -2551,7 +2644,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         seasonId: seasonObj.id,
         category: 'Lizenzkosten',
         amount: -fee,
-        description: `Lizenzgebühr Nachbuchung ${seasonObj.name} (${nextRole} · Div ${drv.division})`,
+        description: `Lizenzgebühr Nachbuchung ${seasonObj.name} (${nextRole} · ${feeTariffLabel})`,
         date: dateStr,
         createdAt: nowIso,
       };
@@ -2563,7 +2656,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: existingLic?.id ?? `lic-${seasonObj.id}-${drv.id}`.slice(0, 64),
         seasonId: seasonObj.id,
         driverId: drv.id,
-        tier: drv.division === 1 ? 'Superlizenz A' : 'Lizenz B',
+        tier: fee >= 5000000 ? 'Superlizenz A' : 'Lizenz B',
         penaltyPoints: existingLic?.penaltyPoints ?? 0,
         cost: fee,
         feePaid: true,

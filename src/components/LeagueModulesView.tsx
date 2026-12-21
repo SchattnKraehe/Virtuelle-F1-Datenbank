@@ -22,6 +22,7 @@ import {
   formatDateDE,
   formatDateTimeDE,
   formatMarketValue,
+  isDriverActiveInSeason,
   isPastRegistrationDeadline,
 } from '../lib/calculations';
 import {
@@ -29,8 +30,9 @@ import {
   computePlannedOperatingCosts,
   loadTeamSeasonSheetsForSeason,
 } from '../lib/teamFinancesRules';
-import { DriverLoan, DriverSeasonRole, License, Penalty, Team } from '../lib/types';
+import { Driver, DriverLoan, DriverSeasonRole, License, Penalty, Team } from '../lib/types';
 import {
+  CollapsibleDriverSection,
   CountryFlag,
   DivisionSelector,
   getDriverPortraitUrl,
@@ -54,19 +56,106 @@ export const MarketValuesView: React.FC = () => {
     rescaleMarketValuesToSpan,
   } = useLeague();
 
-  const list = useMemo(() => {
+  const activeList = useMemo(() => {
     return drivers
-      .filter((d) => !d.archived)
+      .filter((d) => isDriverActiveInSeason(d))
       .filter((d) => !hasMultipleDivisions || selectedDivision === 'all' || d.division === selectedDivision)
       .sort((a, b) => b.marketValue - a.marketValue);
   }, [drivers, hasMultipleDivisions, selectedDivision]);
 
-  const hasDiv2 = useMemo(() => drivers.some((d) => !d.archived && d.division === 2), [drivers]);
+  const otherList = useMemo(() => {
+    return drivers
+      .filter((d) => !isDriverActiveInSeason(d))
+      .filter((d) => !hasMultipleDivisions || selectedDivision === 'all' || d.division === selectedDivision)
+      .sort((a, b) => b.marketValue - a.marketValue);
+  }, [drivers, hasMultipleDivisions, selectedDivision]);
 
-  const chartData = list.slice(0, 8).map((d) => ({
+  const hasDiv2 = useMemo(() => drivers.some((d) => isDriverActiveInSeason(d) && d.division === 2), [drivers]);
+
+  const chartData = activeList.slice(0, 8).map((d) => ({
     name: d.name.split(' ')[1] || d.name,
     value: Math.round(d.marketValue / 1000),
   }));
+
+  const renderMarketTable = (tableList: Driver[], muted = false) => (
+    <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm text-left">
+          <thead className="bg-[#0E1218] text-xs text-slate-400 border-b border-white/8">
+            <tr>
+              <th className="px-4 py-3 font-medium w-14">Rang</th>
+              <th className="px-4 py-3 font-medium">Fahrer</th>
+              <th className="px-4 py-3 font-medium">Team</th>
+              <th className="px-4 py-3 font-medium text-right">OVR</th>
+              <th className="px-4 py-3 font-medium text-right">Trend (Saison)</th>
+              <th className="px-4 py-3 font-medium text-right">Marktwert</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/6 tabular-nums">
+            {tableList.map((drv, idx) => {
+              const tm = teams.find((t) => t.id === drv.teamId);
+              const hist = drv.marketHistory.filter((h) => h.seasonId === activeSeason.id);
+              const delta =
+                hist.length >= 2
+                  ? hist[hist.length - 1].value - hist[0].value
+                  : drv.marketHistory[drv.marketHistory.length - 1]?.delta ?? 0;
+              return (
+                <tr
+                  key={drv.id}
+                  onClick={() => openDriverProfile(drv.id)}
+                  className={`hover:bg-white/[0.03] cursor-pointer transition-colors ${
+                    muted ? 'opacity-75 hover:opacity-100' : ''
+                  }`}
+                >
+                  <td className="px-4 py-3 font-mono text-slate-400">{idx + 1}</td>
+                  <td className="px-4 py-3 text-white font-medium whitespace-nowrap">
+                    <span className="inline-flex items-center gap-2">
+                      <CountryFlag code={drv.countryCode} alt={drv.countryName} className="w-6 h-4" />
+                      <span>{drv.name}</span>
+                      {drv.archived ? (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EAB308]/15 text-[#FDE047] border border-[#EAB308]/35">
+                          Archiv
+                        </span>
+                      ) : drv.status === 'Nicht verfügbar' || drv.seasonRole === 'Nicht verfügbar' ? (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/8 text-slate-400 border border-white/12">
+                          Nicht verf.
+                        </span>
+                      ) : null}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-300 whitespace-nowrap">
+                    <span className="inline-flex items-center gap-2">
+                      <TeamColorBar color={tm?.color ?? '#64748B'} className="w-1 h-3.5 rounded-full" />
+                      {tm?.name ?? (drv.status === 'Nicht verfügbar' ? 'Nicht verfügbar' : 'Free Agent')}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono text-[#EAB308]">{drv.baseOvr}</td>
+                  <td
+                    className={`px-4 py-3 text-right font-mono text-xs font-medium whitespace-nowrap ${
+                      delta >= 0 ? 'text-[#22D3EE]' : 'text-[#EF4444]'
+                    }`}
+                  >
+                    {delta >= 0 ? '+' : ''}
+                    {formatCurrency(delta)}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono font-semibold text-white whitespace-nowrap">
+                    {formatMarketValue(drv.marketValue)}
+                  </td>
+                </tr>
+              );
+            })}
+            {tableList.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-400">
+                  Keine Fahrer in dieser Ansicht.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -123,65 +212,26 @@ export const MarketValuesView: React.FC = () => {
         </div>
       </div>
 
-      <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-[#0E1218] text-xs text-slate-400 border-b border-white/8">
-              <tr>
-                <th className="px-4 py-3 font-medium w-14">Rang</th>
-                <th className="px-4 py-3 font-medium">Fahrer</th>
-                <th className="px-4 py-3 font-medium">Team</th>
-                <th className="px-4 py-3 font-medium text-right">OVR</th>
-                <th className="px-4 py-3 font-medium text-right">Trend (Saison)</th>
-                <th className="px-4 py-3 font-medium text-right">Marktwert</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/6 tabular-nums">
-              {list.map((drv, idx) => {
-                const tm = teams.find((t) => t.id === drv.teamId);
-                const hist = drv.marketHistory.filter((h) => h.seasonId === activeSeason.id);
-                const delta =
-                  hist.length >= 2
-                    ? hist[hist.length - 1].value - hist[0].value
-                    : drv.marketHistory[drv.marketHistory.length - 1]?.delta ?? 0;
-                return (
-                  <tr
-                    key={drv.id}
-                    onClick={() => openDriverProfile(drv.id)}
-                    className="hover:bg-white/[0.03] cursor-pointer"
-                  >
-                    <td className="px-4 py-3 font-mono text-slate-400">{idx + 1}</td>
-                    <td className="px-4 py-3 text-white font-medium whitespace-nowrap">
-                      <span className="inline-flex items-center gap-2">
-                        <CountryFlag code={drv.countryCode} alt={drv.countryName} className="w-6 h-4" />
-                        <span>{drv.name}</span>
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-300 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-2">
-                        <TeamColorBar color={tm?.color ?? '#64748B'} className="w-1 h-3.5 rounded-full" />
-                        {tm?.name ?? 'Free Agent'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-[#EAB308]">{drv.baseOvr}</td>
-                    <td
-                      className={`px-4 py-3 text-right font-mono text-xs font-medium whitespace-nowrap ${
-                        delta >= 0 ? 'text-[#22D3EE]' : 'text-[#EF4444]'
-                      }`}
-                    >
-                      {delta >= 0 ? '+' : ''}
-                      {formatCurrency(delta)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold text-white whitespace-nowrap">
-                      {formatMarketValue(drv.marketValue)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <CollapsibleDriverSection
+        title="Aktuelle Fahrer"
+        subtitle={activeSeason.name}
+        count={activeList.length}
+        defaultOpen={true}
+      >
+        {renderMarketTable(activeList, false)}
+      </CollapsibleDriverSection>
+
+      {otherList.length > 0 && (
+        <CollapsibleDriverSection
+          title="Sonstige Fahrer"
+          subtitle="Nicht verfügbar oder archiviert"
+          count={otherList.length}
+          defaultOpen={false}
+          tone="muted"
+        >
+          {renderMarketTable(otherList, true)}
+        </CollapsibleDriverSection>
+      )}
     </div>
   );
 };
@@ -189,17 +239,32 @@ export const MarketValuesView: React.FC = () => {
 /* === 2. VERGLEICH === */
 export const CompareDriversView: React.FC = () => {
   const { drivers, teams, races, penalties, activeSeason } = useLeague();
-  const activeDrivers = useMemo(() => drivers.filter((d) => !d.archived), [drivers]);
+  const [includeOther, setIncludeOther] = useState(false);
+  const activeDrivers = useMemo(() => drivers.filter((d) => isDriverActiveInSeason(d)), [drivers]);
+  const otherDrivers = useMemo(() => drivers.filter((d) => !isDriverActiveInSeason(d)), [drivers]);
+  const selectableDrivers = useMemo(
+    () => (includeOther ? [...activeDrivers, ...otherDrivers] : activeDrivers),
+    [includeOther, activeDrivers, otherDrivers]
+  );
   const [leftId, setLeftId] = useState(activeDrivers[0]?.id ?? '');
   const [rightId, setRightId] = useState(activeDrivers[1]?.id ?? activeDrivers[0]?.id ?? '');
 
-  const dA = activeDrivers.find((d) => d.id === leftId) ?? activeDrivers[0];
-  const dB = activeDrivers.find((d) => d.id === rightId) ?? activeDrivers[1] ?? activeDrivers[0];
+  const dA = selectableDrivers.find((d) => d.id === leftId) ?? activeDrivers[0] ?? drivers[0];
+  const dB = selectableDrivers.find((d) => d.id === rightId) ?? activeDrivers[1] ?? activeDrivers[0] ?? drivers[0];
   const tA = teams.find((t) => t.id === dA?.teamId);
   const tB = teams.find((t) => t.id === dB?.teamId);
 
-  const sA = useMemo(() => (dA ? computeDriverStats(dA, races, penalties, activeSeason.id) : null), [dA, races, penalties, activeSeason.id]);
-  const sB = useMemo(() => (dB ? computeDriverStats(dB, races, penalties, activeSeason.id) : null), [dB, races, penalties, activeSeason.id]);
+  const [compareScope, setCompareScope] = useState<'career' | 'season'>('career');
+  const compareSeasonId = compareScope === 'season' ? activeSeason.id : undefined;
+
+  const sA = useMemo(
+    () => (dA ? computeDriverStats(dA, races, penalties, compareSeasonId) : null),
+    [dA, races, penalties, compareSeasonId]
+  );
+  const sB = useMemo(
+    () => (dB ? computeDriverStats(dB, races, penalties, compareSeasonId) : null),
+    [dB, races, penalties, compareSeasonId]
+  );
 
   if (!dA || !dB || !sA || !sB) return null;
 
@@ -226,7 +291,50 @@ export const CompareDriversView: React.FC = () => {
     <div className="space-y-6">
       <SectionHeader
         title="Fahrervergleich"
-        subtitle={`Direkter Leistungsvergleich · ${activeSeason.name}`}
+        subtitle={
+          compareScope === 'career'
+            ? 'Direkter Leistungsvergleich · Alle Saisons (Fortlaufend)'
+            : `Direkter Leistungsvergleich · ${activeSeason.name}`
+        }
+        right={
+          <div className="flex flex-wrap items-center gap-2">
+            {otherDrivers.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0D1318] border border-white/10 text-xs text-slate-300 hover:border-white/25 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeOther}
+                  onChange={(e) => setIncludeOther(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#06B6D4] cursor-pointer"
+                />
+                <span>Sonstige Fahrer ({otherDrivers.length})</span>
+              </label>
+            )}
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#060A0E] border border-white/10">
+              <button
+                type="button"
+                onClick={() => setCompareScope('career')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  compareScope === 'career'
+                    ? 'bg-[#06B6D4]/20 text-[#22D3EE] border border-[#06B6D4]/40'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                Gesamt (Fortlaufend)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompareScope('season')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  compareScope === 'season'
+                    ? 'bg-[#EAB308]/20 text-[#FACC15] border border-[#EAB308]/40'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                Nur {activeSeason.code}
+              </button>
+            </div>
+          </div>
+        }
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -235,15 +343,26 @@ export const CompareDriversView: React.FC = () => {
           <div className="flex-1 min-w-0">
             <div className="text-[11px] text-[#22D3EE] mb-1">Fahrer A</div>
             <select
-              value={leftId}
+              value={dA.id}
               onChange={(e) => setLeftId(e.target.value)}
               className="w-full px-3 py-1.5 text-sm rounded-lg bg-[#0A0D12] border border-white/10 text-white"
             >
-              {activeDrivers.map((d) => (
-                <option key={d.id} value={d.id}>
-                  #{d.number} {d.name}
-                </option>
-              ))}
+              <optgroup label={`Aktuelle Fahrer (${activeDrivers.length})`}>
+                {activeDrivers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    #{d.number} {d.name}
+                  </option>
+                ))}
+              </optgroup>
+              {includeOther && otherDrivers.length > 0 && (
+                <optgroup label={`Sonstige Fahrer (${otherDrivers.length})`}>
+                  {otherDrivers.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      #{d.number} {d.name} ({d.archived ? 'Archiv' : 'Nicht verf.'})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
         </div>
@@ -253,15 +372,26 @@ export const CompareDriversView: React.FC = () => {
           <div className="flex-1 min-w-0">
             <div className="text-[11px] text-[#EAB308] mb-1">Fahrer B</div>
             <select
-              value={rightId}
+              value={dB.id}
               onChange={(e) => setRightId(e.target.value)}
               className="w-full px-3 py-1.5 text-sm rounded-lg bg-[#0A0D12] border border-white/10 text-white"
             >
-              {activeDrivers.map((d) => (
-                <option key={d.id} value={d.id}>
-                  #{d.number} {d.name}
-                </option>
-              ))}
+              <optgroup label={`Aktuelle Fahrer (${activeDrivers.length})`}>
+                {activeDrivers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    #{d.number} {d.name}
+                  </option>
+                ))}
+              </optgroup>
+              {includeOther && otherDrivers.length > 0 && (
+                <optgroup label={`Sonstige Fahrer (${otherDrivers.length})`}>
+                  {otherDrivers.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      #{d.number} {d.name} ({d.archived ? 'Archiv' : 'Nicht verf.'})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
         </div>
@@ -479,7 +609,7 @@ export const TeamsView: React.FC = () => {
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {teams.map((team) => {
-          const teamDrivers = drivers.filter((d) => !d.archived && d.teamId === team.id);
+          const teamDrivers = drivers.filter((d) => isDriverActiveInSeason(d) && d.teamId === team.id);
           const eligible = getEligibleDriversForTeam(team.id, activeSeason.id);
           const loanedIn = eligible.filter((e) => e.isLoan);
           const allowed = canManageTeam(team.id);
@@ -1176,7 +1306,7 @@ export const TeamsView: React.FC = () => {
 /* === 4. FAHRER-LEIHEN === */
 export const LoansView: React.FC = () => {
   const { loans, drivers, teams, races, activeSeason, isAdminMode, upsertLoan } = useLeague();
-  const activeDrivers = useMemo(() => drivers.filter((d) => !d.archived), [drivers]);
+  const activeDrivers = useMemo(() => drivers.filter((d) => isDriverActiveInSeason(d)), [drivers]);
   const [open, setOpen] = useState(false);
   const [driverId, setDriverId] = useState(activeDrivers[0]?.id ?? '');
   const [toTeamId, setToTeamId] = useState(teams[1]?.id ?? teams[0]?.id ?? '');
@@ -1842,6 +1972,7 @@ export const LicensesView: React.FC = () => {
     licenses,
     drivers,
     teams,
+    races,
     finances,
     seasons,
     activeSeason,
@@ -1856,10 +1987,15 @@ export const LicensesView: React.FC = () => {
   } = useLeague();
 
   const [roleOverrides, setRoleOverrides] = useState<Record<string, DriverSeasonRole>>({});
+  const [feeOverrides, setFeeOverrides] = useState<Record<string, number>>({});
   const [searchTerm, setSearchTerm] = useState('');
+  const [otherOpen, setOtherOpen] = useState(false);
   const [confirmSettleOpen, setConfirmSettleOpen] = useState(false);
   const [confirmRevertScope, setConfirmRevertScope] = useState<null | 'season' | 'all'>(null);
   const [busy, setBusy] = useState(false);
+
+  const div1Fee = activeSeason.licenseCostByDivision?.['1'] ?? 5000000;
+  const div2Fee = activeSeason.licenseCostByDivision?.['2'] ?? 2500000;
 
   const allLicenseTxs = useMemo(
     () => finances.filter((tx) => tx.category === 'Lizenzkosten'),
@@ -1877,6 +2013,18 @@ export const LicensesView: React.FC = () => {
   const isSeasonSettled =
     Boolean(activeSeason.licenseSettled) || seasonLicenseTxs.length > 0;
 
+  const activeSeasonHasCompletedRaces = useMemo(
+    () => races.some((r) => r.seasonId === activeSeason.id && r.status === 'completed' && r.results.length > 0),
+    [races, activeSeason.id]
+  );
+
+  const hasActiveSeasonPaidOrLicensed = useMemo(
+    () =>
+      licenses.some((l) => l.seasonId === activeSeason.id && l.feePaid === true) ||
+      (!activeSeasonHasCompletedRaces && drivers.some((d) => d.licensed !== false)),
+    [licenses, drivers, activeSeason.id, activeSeasonHasCompletedRaces]
+  );
+
   const getDriverDefaultRole = (drv: (typeof drivers)[number]): DriverSeasonRole => {
     if (drv.seasonRole) return drv.seasonRole;
     if (drv.status === 'Nicht verfügbar' || drv.archived) return 'Nicht verfügbar';
@@ -1886,6 +2034,34 @@ export const LicensesView: React.FC = () => {
 
   const getDriverRole = (drv: (typeof drivers)[number]): DriverSeasonRole =>
     roleOverrides[drv.id] ?? getDriverDefaultRole(drv);
+
+  const getDriverDefaultFee = (drv: (typeof drivers)[number]): number =>
+    activeSeason.divisionCount === 1
+      ? div1Fee
+      : drv.division === 1
+      ? div1Fee
+      : div2Fee;
+
+  const getDriverFee = (drv: (typeof drivers)[number]): number =>
+    feeOverrides[drv.id] ?? getDriverDefaultFee(drv);
+
+  const allOnDiv1 = useMemo(
+    () => drivers.length > 0 && drivers.every((d) => getDriverFee(d) === div1Fee),
+    [drivers, feeOverrides, activeSeason.divisionCount, div1Fee, div2Fee]
+  );
+
+  const allOnDiv2 = useMemo(
+    () => drivers.length > 0 && drivers.every((d) => getDriverFee(d) === div2Fee),
+    [drivers, feeOverrides, activeSeason.divisionCount, div1Fee, div2Fee]
+  );
+
+  const applyFeeToAllDrivers = (fee: number) => {
+    const next: Record<string, number> = {};
+    drivers.forEach((d) => {
+      next[d.id] = fee;
+    });
+    setFeeOverrides(next);
+  };
 
   const sortedDrivers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -1910,9 +2086,7 @@ export const LicensesView: React.FC = () => {
       if (r === 'Stammfahrer') stamm += 1;
       else ef += 1;
 
-      const fee =
-        activeSeason.licenseCostByDivision?.[String(drv.division)] ??
-        (drv.division === 1 ? 5000000 : 2500000);
+      const fee = getDriverFee(drv);
       if (drv.balance >= fee) {
         totalFee += fee;
       } else {
@@ -1921,7 +2095,7 @@ export const LicensesView: React.FC = () => {
     });
 
     return { stamm, ef, unavailable, totalFee, insufficient };
-  }, [drivers, roleOverrides, activeSeason]);
+  }, [drivers, roleOverrides, feeOverrides, activeSeason, div1Fee, div2Fee]);
 
   const activeUnpaidDrivers = useMemo(() => {
     if (!isSeasonSettled) return [];
@@ -1947,13 +2121,16 @@ export const LicensesView: React.FC = () => {
     setBusy(true);
     try {
       const fullSelection: Record<string, DriverSeasonRole> = {};
+      const fullFeeSelection: Record<string, number> = {};
       drivers.forEach((d) => {
         fullSelection[d.id] = getDriverRole(d);
+        fullFeeSelection[d.id] = getDriverFee(d);
       });
-      const ok = await settleSeasonEndLicenses(activeSeason.id, fullSelection);
+      const ok = await settleSeasonEndLicenses(activeSeason.id, fullSelection, fullFeeSelection);
       if (ok) {
         setConfirmSettleOpen(false);
         setRoleOverrides({});
+        setFeeOverrides({});
       }
     } finally {
       setBusy(false);
@@ -1970,6 +2147,7 @@ export const LicensesView: React.FC = () => {
       setConfirmRevertScope(null);
       setConfirmSettleOpen(false);
       setRoleOverrides({});
+      setFeeOverrides({});
     } finally {
       setBusy(false);
     }
@@ -2018,8 +2196,8 @@ export const LicensesView: React.FC = () => {
         }
       />
 
-      {/* Admin Rollback Banner whenever existing Lizenzkosten transactions exist */}
-      {isAdminMode && (allLicenseTxs.length > 0 || activeSeason.licenseSettled) && (
+      {/* Admin Rollback Banner whenever existing Lizenzkosten transactions or active unstarted licenses exist */}
+      {isAdminMode && (allLicenseTxs.length > 0 || activeSeason.licenseSettled || hasActiveSeasonPaidOrLicensed) && (
         <div className="rounded-xl bg-[#EAB308]/10 border border-[#EAB308]/35 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -2028,7 +2206,9 @@ export const LicensesView: React.FC = () => {
                 <div className="text-sm font-semibold text-white">
                   {allLicenseTxs.length > 0
                     ? `${allLicenseTxs.length} Lizenz-Buchung${allLicenseTxs.length === 1 ? '' : 'en'} vorhanden (${formatCurrency(totalAllLicenseRefund)} abgebucht)`
-                    : `Lizenz-Abschluss für ${activeSeason.name} ist aktiv`}
+                    : activeSeason.licenseSettled
+                      ? `Lizenz-Abschluss für ${activeSeason.name} ist aktiv`
+                      : `Aktive Lizenzen für ${activeSeason.name} vorhanden`}
                 </div>
                 <div className="text-xs text-slate-300">
                   {seasonLicenseTxs.length > 0 && (
@@ -2148,9 +2328,7 @@ export const LicensesView: React.FC = () => {
           </div>
           <div className="flex flex-wrap gap-2">
             {activeUnpaidDrivers.map((drv) => {
-              const fee =
-                activeSeason.licenseCostByDivision?.[String(drv.division)] ??
-                (drv.division === 1 ? 5000000 : 2500000);
+              const fee = getDriverFee(drv);
               return (
                 <div
                   key={drv.id}
@@ -2164,11 +2342,11 @@ export const LicensesView: React.FC = () => {
                     {drv.name}
                   </button>
                   <span className="text-slate-400">
-                    ({drv.seasonRole ?? drv.status} · Div {drv.division})
+                    ({drv.seasonRole ?? drv.status} · {fee === div1Fee ? 'Div 1' : 'Div 2'})
                   </span>
                   <button
                     type="button"
-                    onClick={() => chargeSingleDriverLicense(drv.id, activeSeason.id)}
+                    onClick={() => chargeSingleDriverLicense(drv.id, activeSeason.id, undefined, fee)}
                     className="px-2 py-0.5 rounded bg-[#EAB308] text-[#0A0D12] font-semibold hover:bg-[#FACC15] cursor-pointer"
                   >
                     Nachbuchen (-{formatCurrency(fee)})
@@ -2272,200 +2450,332 @@ export const LicensesView: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Driver License Checklist Table */}
-      <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-[#0E1218] text-xs text-slate-400 border-b border-white/8">
-              <tr>
-                <th className="px-4 py-3 font-medium">Fahrer</th>
-                <th className="px-4 py-3 font-medium">Rolle nächste Saison (Haken setzen)</th>
-                <th className="px-4 py-3 font-medium">Lizenz</th>
-                <th className="px-4 py-3 font-medium">Stufe</th>
-                <th className="px-4 py-3 font-medium text-right">Kontostand</th>
-                <th className="px-4 py-3 font-medium text-right">Gebühr</th>
-                <th className="px-4 py-3 font-medium text-right">Aktion / Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/6 tabular-nums">
-              {sortedDrivers.map((drv) => {
-                const lic = licenses.find((l) => l.driverId === drv.id && l.seasonId === activeSeason.id);
-                const tm = teams.find((t) => t.id === drv.teamId);
-                const role = getDriverRole(drv);
-                const needsLicense = role === 'Stammfahrer' || role === 'Ersatzfahrer';
-                const divCost =
-                  activeSeason.licenseCostByDivision?.[String(drv.division)] ??
-                  (drv.division === 1 ? 5000000 : 2500000);
-                const effectiveCost = needsLicense ? divCost : 0;
-                const paidForSeason = hasPaidLicenseForSeason(drv.id, activeSeason.id);
-                const hasLicense = drv.licensed !== false && !lic?.onlyTeamPoints;
-                const canAfford = drv.balance >= divCost;
-
-                const roles: Array<{
-                  value: DriverSeasonRole;
-                  label: string;
-                  activeCls: string;
-                }> = [
-                  {
-                    value: 'Stammfahrer',
-                    label: 'Stammfahrer',
-                    activeCls: 'bg-[#06B6D4]/15 border-[#06B6D4]/50 text-[#22D3EE]',
-                  },
-                  {
-                    value: 'Ersatzfahrer',
-                    label: 'Ersatzfahrer',
-                    activeCls: 'bg-[#EAB308]/15 border-[#EAB308]/50 text-[#FACC15]',
-                  },
-                  {
-                    value: 'Nicht verfügbar',
-                    label: 'Nicht verfügbar',
-                    activeCls: 'bg-white/8 border-white/25 text-slate-300',
-                  },
-                ];
-
-                return (
-                  <tr
-                    key={drv.id}
-                    className={`hover:bg-white/[0.02] ${
-                      role === 'Nicht verfügbar' ? 'opacity-70' : ''
-                    }`}
-                  >
-                    <td className="px-4 py-3 font-medium text-white whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => openDriverProfile(drv.id)}
-                        className="hover:text-[#22D3EE] transition-colors cursor-pointer text-left"
-                      >
-                        {drv.name}
-                      </button>
-                      <div className="text-[11px] font-mono text-slate-500">
-                        Div {drv.division} · {tm ? tm.shortName : 'Ohne Team'}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {roles.map((opt) => {
-                          const checked = role === opt.value;
-                          const locked = !isAdminMode || isSeasonSettled;
-                          return (
-                            <label
-                              key={opt.value}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors select-none ${
-                                checked
-                                  ? opt.activeCls
-                                  : 'bg-[#0A0D12] border-white/8 text-slate-500'
-                              } ${locked ? 'cursor-default' : 'cursor-pointer hover:border-white/25'}`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={locked}
-                                onChange={() => {
-                                  if (locked) return;
-                                  setRoleOverrides((prev) => ({
-                                    ...prev,
-                                    [drv.id]: opt.value,
-                                  }));
-                                }}
-                                className="w-3.5 h-3.5 accent-[#06B6D4] cursor-pointer disabled:cursor-default"
-                              />
-                              <span>{opt.label}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      {isAdminMode ? (
-                        <button
-                          type="button"
-                          onClick={() => toggleDriverLicense(drv.id, activeSeason.id)}
-                          className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded border cursor-pointer transition-colors ${
-                            hasLicense
-                              ? 'bg-[#06B6D4]/15 border-[#06B6D4]/35 text-[#22D3EE] hover:bg-[#06B6D4]/25'
-                              : 'bg-[#EF4444]/15 border-[#EF4444]/35 text-[#FCA5A5] hover:bg-[#EF4444]/25'
-                          }`}
-                          title="Klicken zum Umschalten (Fahrer- & Team-WM vs. nur Team-Punkte)"
-                        >
-                          {hasLicense ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
-                          <span>{hasLicense ? 'Lizenz' : 'Keine'}</span>
-                        </button>
-                      ) : hasLicense ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-[#22D3EE]">
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>Lizenz</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-[#FCA5A5]">
-                          <ShieldOff className="w-3.5 h-3.5" />
-                          <span>Keine</span>
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      {lic && isAdminMode ? (
-                        <button
-                          type="button"
-                          onClick={() => cycleTier(lic)}
-                          className="text-xs text-slate-300 hover:text-[#22D3EE] hover:underline cursor-pointer"
-                          title="Klicken zum Wechseln"
-                        >
-                          {lic.tier}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-300">
-                          {lic?.tier ?? (drv.division === 1 ? 'Superlizenz A' : 'Lizenz B')}
-                        </span>
-                      )}
-                    </td>
-                    <td className={`px-4 py-3 text-right font-mono ${!needsLicense || canAfford ? 'text-[#22D3EE]' : 'text-[#EF4444]'}`}>
-                      {formatCurrency(drv.balance)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-300">
-                      {effectiveCost > 0 ? formatCurrency(effectiveCost) : '0 €'}
-                    </td>
-                    <td className="px-4 py-3 text-right text-xs whitespace-nowrap">
-                      {paidForSeason ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Gebucht</span>
-                        </span>
-                      ) : isSeasonSettled && isAdminMode ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            chargeSingleDriverLicense(
-                              drv.id,
-                              activeSeason.id,
-                              role === 'Stammfahrer' ? 'Stammfahrer' : 'Ersatzfahrer'
-                            )
-                          }
-                          disabled={!canAfford}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
-                            canAfford
-                              ? 'bg-[#EAB308]/15 border-[#EAB308]/45 text-[#FACC15] hover:bg-[#EAB308]/25 cursor-pointer'
-                              : 'bg-white/5 border-white/10 text-slate-500 cursor-not-allowed'
-                          }`}
-                          title="Lizenz für diesen Fahrer vor seinem ersten Rennen nachbuchen"
-                        >
-                          <ShieldCheck className="w-3 h-3" />
-                          <span>Vor 1. Rennen buchen</span>
-                        </button>
-                      ) : !needsLicense ? (
-                        <span className="text-slate-500">Keine Lizenz nötig (raus)</span>
-                      ) : canAfford ? (
-                        <span className="text-[#22D3EE]">Bereit ({role})</span>
-                      ) : (
-                        <span className="text-[#EF4444]">Zu wenig Guthaben</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      {/* Global License Tariff Selector (Div 1 = 5.000.000 € vs Div 2 = 2.500.000 €) */}
+      {isAdminMode && (
+        <div className="rounded-xl bg-[#12161E] border border-white/8 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-semibold text-white">
+              Lizenz-Betrag für alle festlegen (Haken setzen)
+            </div>
+            <div className="text-[11px] text-slate-400">
+              Wähle zentral für alle Fahrer Div 1 (5.000.000 €) oder Div 2 (2.500.000 €) – oder passe den Haken unten pro Fahrer einzeln an.
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors select-none ${
+                allOnDiv1
+                  ? 'bg-[#06B6D4]/15 border-[#06B6D4]/55 text-[#22D3EE]'
+                  : 'bg-[#0A0D12] border-white/12 text-slate-300 hover:border-white/25'
+              } ${isSeasonSettled ? 'opacity-60 cursor-default' : 'cursor-pointer'}`}
+            >
+              <input
+                type="checkbox"
+                checked={allOnDiv1}
+                disabled={isSeasonSettled}
+                onChange={() => applyFeeToAllDrivers(div1Fee)}
+                className="w-3.5 h-3.5 accent-[#06B6D4] cursor-pointer disabled:cursor-default"
+              />
+              <span>Div 1 · {formatCurrency(div1Fee)}</span>
+            </label>
+            <label
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors select-none ${
+                allOnDiv2
+                  ? 'bg-[#EAB308]/15 border-[#EAB308]/55 text-[#FACC15]'
+                  : 'bg-[#0A0D12] border-white/12 text-slate-300 hover:border-white/25'
+              } ${isSeasonSettled ? 'opacity-60 cursor-default' : 'cursor-pointer'}`}
+            >
+              <input
+                type="checkbox"
+                checked={allOnDiv2}
+                disabled={isSeasonSettled}
+                onChange={() => applyFeeToAllDrivers(div2Fee)}
+                className="w-3.5 h-3.5 accent-[#EAB308] cursor-pointer disabled:cursor-default"
+              />
+              <span>Div 2 · {formatCurrency(div2Fee)}</span>
+            </label>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Main Driver License Checklist Tables: Aktuelle Fahrer (open) & Sonstige Fahrer (collapsed) */}
+      {(() => {
+        const activeLicenseDrivers = sortedDrivers.filter((d) => isDriverActiveInSeason(d));
+        const otherLicenseDrivers = sortedDrivers.filter((d) => !isDriverActiveInSeason(d));
+
+        const renderLicenseTable = (tableDrivers: Driver[]) => (
+          <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-[#0E1218] text-xs text-slate-400 border-b border-white/8">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Fahrer</th>
+                    <th className="px-4 py-3 font-medium">Rolle nächste Saison (Haken setzen)</th>
+                    <th className="px-4 py-3 font-medium">Lizenz-Betrag (Haken)</th>
+                    <th className="px-4 py-3 font-medium">Lizenz</th>
+                    <th className="px-4 py-3 font-medium">Stufe</th>
+                    <th className="px-4 py-3 font-medium text-right">Kontostand</th>
+                    <th className="px-4 py-3 font-medium text-right">Gebühr</th>
+                    <th className="px-4 py-3 font-medium text-right">Aktion / Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/6 tabular-nums">
+                  {tableDrivers.map((drv) => {
+                    const lic = licenses.find((l) => l.driverId === drv.id && l.seasonId === activeSeason.id);
+                    const tm = teams.find((t) => t.id === drv.teamId);
+                    const role = getDriverRole(drv);
+                    const needsLicense = role === 'Stammfahrer' || role === 'Ersatzfahrer';
+                    const divCost = getDriverFee(drv);
+                    const effectiveCost = needsLicense ? divCost : 0;
+                    const paidForSeason = hasPaidLicenseForSeason(drv.id, activeSeason.id);
+                    const hasLicense = drv.licensed !== false && !lic?.onlyTeamPoints;
+                    const canAfford = drv.balance >= divCost;
+
+                    const roles: Array<{
+                      value: DriverSeasonRole;
+                      label: string;
+                      activeCls: string;
+                    }> = [
+                      {
+                        value: 'Stammfahrer',
+                        label: 'Stammfahrer',
+                        activeCls: 'bg-[#06B6D4]/15 border-[#06B6D4]/50 text-[#22D3EE]',
+                      },
+                      {
+                        value: 'Ersatzfahrer',
+                        label: 'Ersatzfahrer',
+                        activeCls: 'bg-[#EAB308]/15 border-[#EAB308]/50 text-[#FACC15]',
+                      },
+                      {
+                        value: 'Nicht verfügbar',
+                        label: 'Nicht verfügbar',
+                        activeCls: 'bg-white/8 border-white/25 text-slate-300',
+                      },
+                    ];
+
+                    return (
+                      <tr
+                        key={drv.id}
+                        className={`hover:bg-white/[0.02] ${
+                          role === 'Nicht verfügbar' ? 'opacity-70' : ''
+                        }`}
+                      >
+                        <td className="px-4 py-3 font-medium text-white whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openDriverProfile(drv.id)}
+                            className="hover:text-[#22D3EE] transition-colors cursor-pointer text-left"
+                          >
+                            {drv.name}
+                          </button>
+                          <div className="text-[11px] font-mono text-slate-500">
+                            Div {drv.division} · {tm ? tm.shortName : 'Ohne Team'}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {roles.map((opt) => {
+                              const checked = role === opt.value;
+                              const locked = !isAdminMode || isSeasonSettled;
+                              return (
+                                <label
+                                  key={opt.value}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors select-none ${
+                                    checked
+                                      ? opt.activeCls
+                                      : 'bg-[#0A0D12] border-white/8 text-slate-500'
+                                  } ${locked ? 'cursor-default' : 'cursor-pointer hover:border-white/25'}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={locked}
+                                    onChange={() => {
+                                      if (locked) return;
+                                      setRoleOverrides((prev) => ({
+                                        ...prev,
+                                        [drv.id]: opt.value,
+                                      }));
+                                    }}
+                                    className="w-3.5 h-3.5 accent-[#06B6D4] cursor-pointer disabled:cursor-default"
+                                  />
+                                  <span>{opt.label}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            {[
+                              {
+                                label: 'Div 1 (5 Mio.)',
+                                fee: div1Fee,
+                                activeCls: 'bg-[#06B6D4]/15 border-[#06B6D4]/50 text-[#22D3EE]',
+                              },
+                              {
+                                label: 'Div 2 (2,5 Mio.)',
+                                fee: div2Fee,
+                                activeCls: 'bg-[#EAB308]/15 border-[#EAB308]/50 text-[#FACC15]',
+                              },
+                            ].map((opt) => {
+                              const checked = divCost === opt.fee;
+                              const locked = !isAdminMode || (isSeasonSettled && paidForSeason);
+                              return (
+                                <label
+                                  key={opt.label}
+                                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors select-none ${
+                                    checked
+                                      ? opt.activeCls
+                                      : 'bg-[#0A0D12] border-white/8 text-slate-500'
+                                  } ${locked ? 'cursor-default opacity-75' : 'cursor-pointer hover:border-white/25'}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={locked}
+                                    onChange={() => {
+                                      if (locked) return;
+                                      setFeeOverrides((prev) => ({
+                                        ...prev,
+                                        [drv.id]: opt.fee,
+                                      }));
+                                    }}
+                                    className="w-3.5 h-3.5 accent-[#06B6D4] cursor-pointer disabled:cursor-default"
+                                  />
+                                  <span>{opt.label}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {isAdminMode ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleDriverLicense(drv.id, activeSeason.id)}
+                              className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded border cursor-pointer transition-colors ${
+                                hasLicense
+                                  ? 'bg-[#06B6D4]/15 border-[#06B6D4]/35 text-[#22D3EE] hover:bg-[#06B6D4]/25'
+                                  : 'bg-[#EF4444]/15 border-[#EF4444]/35 text-[#FCA5A5] hover:bg-[#EF4444]/25'
+                              }`}
+                              title="Klicken zum Umschalten (Fahrer- & Team-WM vs. nur Team-Punkte)"
+                            >
+                              {hasLicense ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
+                              <span>{hasLicense ? 'Lizenz' : 'Keine'}</span>
+                            </button>
+                          ) : hasLicense ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-[#22D3EE]">
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Lizenz</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-[#FCA5A5]">
+                              <ShieldOff className="w-3.5 h-3.5" />
+                              <span>Keine</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {lic && isAdminMode ? (
+                            <button
+                              type="button"
+                              onClick={() => cycleTier(lic)}
+                              className="text-xs text-slate-300 hover:text-[#22D3EE] hover:underline cursor-pointer"
+                              title="Klicken zum Wechseln"
+                            >
+                              {lic.tier}
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-300">
+                              {lic?.tier ?? (divCost >= 5000000 ? 'Superlizenz A' : 'Lizenz B')}
+                            </span>
+                          )}
+                        </td>
+                        <td className={`px-4 py-3 text-right font-mono ${!needsLicense || canAfford ? 'text-[#22D3EE]' : 'text-[#EF4444]'}`}>
+                          {formatCurrency(drv.balance)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-slate-300">
+                          {effectiveCost > 0 ? formatCurrency(effectiveCost) : '0 €'}
+                        </td>
+                        <td className="px-4 py-3 text-right text-xs whitespace-nowrap">
+                          {paidForSeason ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Gebucht</span>
+                            </span>
+                          ) : isSeasonSettled && isAdminMode ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                chargeSingleDriverLicense(
+                                  drv.id,
+                                  activeSeason.id,
+                                  role === 'Stammfahrer' ? 'Stammfahrer' : 'Ersatzfahrer',
+                                  divCost
+                                )
+                              }
+                              disabled={!canAfford}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                                canAfford
+                                  ? 'bg-[#EAB308]/15 border-[#EAB308]/45 text-[#FACC15] hover:bg-[#EAB308]/25 cursor-pointer'
+                                  : 'bg-white/5 border-white/10 text-slate-500 cursor-not-allowed'
+                              }`}
+                              title="Lizenz für diesen Fahrer vor seinem ersten Rennen nachbuchen"
+                            >
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>Vor 1. Rennen buchen</span>
+                            </button>
+                          ) : !needsLicense ? (
+                            <span className="text-slate-500">Keine Lizenz nötig (raus)</span>
+                          ) : canAfford ? (
+                            <span className="text-[#22D3EE]">Bereit ({role})</span>
+                          ) : (
+                            <span className="text-[#EF4444]">Zu wenig Guthaben</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {tableDrivers.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-400">
+                        Keine Fahrer in dieser Ansicht.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+
+        return (
+          <div className="space-y-5">
+            <CollapsibleDriverSection
+              title="Aktuelle Fahrer"
+              subtitle={activeSeason.name}
+              count={activeLicenseDrivers.length}
+              defaultOpen={true}
+            >
+              {renderLicenseTable(activeLicenseDrivers)}
+            </CollapsibleDriverSection>
+
+            {otherLicenseDrivers.length > 0 && (
+              <CollapsibleDriverSection
+                title="Sonstige Fahrer"
+                subtitle="Nicht verfügbar oder archiviert"
+                count={otherLicenseDrivers.length}
+                open={otherOpen || (searchTerm.trim().length > 0 && otherLicenseDrivers.length > 0)}
+                onToggle={() => setOtherOpen((v) => !v)}
+                tone="muted"
+              >
+                {renderLicenseTable(otherLicenseDrivers)}
+              </CollapsibleDriverSection>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };

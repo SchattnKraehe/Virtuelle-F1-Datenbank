@@ -259,7 +259,7 @@ export const SettingsAndSeasonsView: React.FC = () => {
         title="Liga-Einstellungen & Saisons"
         subtitle="Snapshot-basierte Leistungsbewertung (ohne Rückwirkung) und flexible Divisions-Struktur"
         right={
-          !isAdminMode ? (
+          isCloudAdmin && !isAdminMode ? (
             <button
               type="button"
               onClick={toggleAdminMode}

@@ -59,6 +59,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     role,
     activeTeamId,
     isAdminMode,
+    isCloudAdmin,
     pendingUsersCount,
     toggleAdminMode,
     setLoginModalOpen,
@@ -196,20 +197,22 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleAdminMode}
-          className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-            isAdminMode
-              ? 'bg-[#06B6D4]/16 border-[#06B6D4]/55 text-[#22D3EE]'
-              : 'bg-[#0D1318] border-white/12 text-slate-300 hover:text-white hover:border-white/25'
-          }`}
-        >
-          <Pencil className="w-3.5 h-3.5" />
-          <span className="whitespace-nowrap">
-            {isAdminMode ? 'Bearbeiten: Admin (Aktiv)' : 'Bearbeiten: Admin'}
-          </span>
-        </button>
+        {isCloudAdmin && (
+          <button
+            type="button"
+            onClick={toggleAdminMode}
+            className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              isAdminMode
+                ? 'bg-[#06B6D4]/16 border-[#06B6D4]/55 text-[#22D3EE]'
+                : 'bg-[#0D1318] border-white/12 text-slate-300 hover:text-white hover:border-white/25'
+            }`}
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            <span className="whitespace-nowrap">
+              {isAdminMode ? 'Bearbeiten: Admin (Aktiv)' : 'Bearbeiten: Admin'}
+            </span>
+          </button>
+        )}
       </div>
     </div>
   );

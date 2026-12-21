@@ -123,9 +123,12 @@ export const DriverProfileView: React.FC<{
   const teamColor =
     driver.status === 'Nicht verfügbar' ? '#EF4444' : team?.color ?? '#06B6D4';
 
+  const [statsScope, setStatsScope] = useState<'career' | 'season'>('career');
+  const scopedSeasonId = statsScope === 'season' ? activeSeason.id : undefined;
+
   const stats = useMemo(
-    () => computeDriverStats(driver, races, penalties, activeSeason.id),
-    [driver, races, penalties, activeSeason.id]
+    () => computeDriverStats(driver, races, penalties, scopedSeasonId),
+    [driver, races, penalties, scopedSeasonId]
   );
 
   const careerMeta = useMemo(
@@ -140,7 +143,7 @@ export const DriverProfileView: React.FC<{
 
   const raceHistory = useMemo(() => {
     return races
-      .filter((r) => r.seasonId === activeSeason.id && r.status === 'completed')
+      .filter((r) => r.status === 'completed' && (!scopedSeasonId || r.seasonId === scopedSeasonId))
       .map((race) => {
         const res = race.results.find((item) => item.driverId === driver.id);
         return res ? { race, res } : null;
@@ -153,8 +156,18 @@ export const DriverProfileView: React.FC<{
           res: (typeof races)[number]['results'][number];
         } => item !== null
       )
-      .sort((a, b) => a.race.round - b.race.round);
-  }, [races, activeSeason.id, driver.id]);
+      .sort((a, b) => a.race.date.localeCompare(b.race.date) || a.race.round - b.race.round);
+  }, [races, scopedSeasonId, driver.id]);
+
+  const showHistoryDivisionCol = useMemo(
+    () =>
+      hasMultipleDivisions ||
+      raceHistory.some(({ race }) => {
+        const s = seasons.find((item) => item.id === race.seasonId);
+        return (s?.divisionCount ?? 1) > 1;
+      }),
+    [hasMultipleDivisions, raceHistory, seasons]
+  );
 
   // Vehicles driven counts
   const drivenCars = useMemo(() => {
@@ -318,7 +331,11 @@ export const DriverProfileView: React.FC<{
     ({ res }) => !res.dnf && !res.dsq && res.finishPos >= 11 && res.finishPos <= 15
   ).length;
   const trackLimitsCount = penalties.filter(
-    (p) => p.driverId === driver.id && p.reason.toLowerCase().includes('track')
+    (p) =>
+      p.driverId === driver.id &&
+      p.status !== 'Aufgehoben' &&
+      (!scopedSeasonId || p.seasonId === scopedSeasonId) &&
+      p.reason.toLowerCase().includes('track')
   ).length;
 
   const firstMarketLabel = driver.marketHistory[0]?.roundLabel
@@ -570,7 +587,39 @@ export const DriverProfileView: React.FC<{
           </div>
         </div>
 
-        {/* === 2. COMPACT STAT GRID (MATCHES SCREENSHOT) === */}
+        {/* === 2. COMPACT STAT GRID (FORTLAUFEND / SAISON) === */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="text-[11px] font-medium tracking-[0.12em] text-slate-400 uppercase">
+            {statsScope === 'career'
+              ? 'Karriere-Statistiken · Fortlaufend über alle Saisons'
+              : `Saison-Statistiken · ${activeSeason.name}`}
+          </div>
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#060A0E] border border-white/10">
+            <button
+              type="button"
+              onClick={() => setStatsScope('career')}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                statsScope === 'career'
+                  ? 'bg-[#06B6D4]/20 text-[#22D3EE] border border-[#06B6D4]/40'
+                  : 'text-slate-400 hover:text-white border border-transparent'
+              }`}
+            >
+              Gesamt (Fortlaufend)
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatsScope('season')}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                statsScope === 'season'
+                  ? 'bg-[#EAB308]/20 text-[#FACC15] border border-[#EAB308]/40'
+                  : 'text-slate-400 hover:text-white border border-transparent'
+              }`}
+            >
+              Nur {activeSeason.code}
+            </button>
+          </div>
+        </div>
+
         {/* Row 1: Rekorde · Erfolge · Rennleistung */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="rounded-xl bg-[#090E13] border border-white/[0.08] p-4">
@@ -750,13 +799,16 @@ export const DriverProfileView: React.FC<{
             Rennhistorie &amp; Strecken
           </h3>
           <span className="text-xs font-mono text-slate-400 tabular-nums">
-            {raceHistory.length} Einsätze · {activeSeason.name}
+            {raceHistory.length} Einsätze ·{' '}
+            {statsScope === 'career' ? 'Alle Saisons (Fortlaufend)' : activeSeason.name}
           </span>
         </div>
 
         {raceHistory.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-400">
-            Keine absolvierten Rennen in {activeSeason.name}.
+            {statsScope === 'career'
+              ? 'Noch keine absolvierten Rennen.'
+              : `Keine absolvierten Rennen in ${activeSeason.name}.`}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -764,10 +816,11 @@ export const DriverProfileView: React.FC<{
               <thead className="bg-[#080C10] text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/[0.07]">
                 <tr>
                   <th className="px-5 py-3 font-medium">Datum</th>
+                  {statsScope === 'career' && <th className="px-4 py-3 font-medium">Saison</th>}
                   <th className="px-4 py-3 font-medium">Runde</th>
                   <th className="px-4 py-3 font-medium">Strecke</th>
                   <th className="px-4 py-3 font-medium">Wetter</th>
-                  {hasMultipleDivisions && <th className="px-4 py-3 font-medium">Div.</th>}
+                  {showHistoryDivisionCol && <th className="px-4 py-3 font-medium">Div.</th>}
                   <th className="px-4 py-3 font-medium text-right">Pos.</th>
                   <th className="px-4 py-3 font-medium text-right">Grid</th>
                   <th className="px-4 py-3 font-medium text-right">Pkt.</th>
@@ -777,11 +830,17 @@ export const DriverProfileView: React.FC<{
               <tbody className="divide-y divide-white/[0.06] tabular-nums">
                 {raceHistory.map(({ race, res }) => {
                   const weatherMeta = getWeatherMeta(race.weather);
+                  const raceSeason = seasons.find((s) => s.id === race.seasonId);
                   return (
                     <tr key={race.id} className="hover:bg-white/[0.025] transition-colors">
                       <td className="px-5 py-3 font-mono text-xs text-slate-400 whitespace-nowrap">
                         {formatDateDE(race.date)}
                       </td>
+                      {statsScope === 'career' && (
+                        <td className="px-4 py-3 font-mono text-xs text-[#22D3EE] whitespace-nowrap">
+                          {raceSeason?.code ?? race.seasonId}
+                        </td>
+                      )}
                       <td className="px-4 py-3 font-mono text-xs text-slate-300">R{race.round}</td>
                       <td className="px-4 py-3 font-medium text-white whitespace-nowrap">
                         {countryCodeToFlag(race.countryCode)} {race.name}
@@ -789,9 +848,9 @@ export const DriverProfileView: React.FC<{
                       <td className="px-4 py-3 text-xs text-slate-300 whitespace-nowrap">
                         <span>{weatherMeta.emoji} {weatherMeta.shortLabel}</span>
                       </td>
-                      {hasMultipleDivisions && (
+                      {showHistoryDivisionCol && (
                         <td className="px-4 py-3 text-xs text-slate-300 whitespace-nowrap">
-                          Div {race.division}
+                          {(raceSeason?.divisionCount ?? 1) > 1 ? `Div ${race.division}` : 'Gesamt'}
                         </td>
                       )}
                       <td

@@ -9,6 +9,7 @@ import {
   formatMarketValue,
   getConstructorStandings,
   getDriverStandings,
+  isDriverActiveInSeason,
   isPastRegistrationDeadline,
   resolvePublicUrl,
 } from '../lib/calculations';
@@ -226,7 +227,7 @@ export const DashboardView: React.FC = () => {
 
   const topGainers = useMemo(() => {
     return drivers
-      .filter((d) => !d.isBlankProfile)
+      .filter((d) => !d.isBlankProfile && isDriverActiveInSeason(d))
       .map((d) => {
         const hist = d.marketHistory.filter((h) => h.seasonId === activeSeason.id);
         const gain =

@@ -65,6 +65,17 @@ export function calculateRacePerformance(
   };
 }
 
+/**
+ * Returns true if the driver is actively participating in the current season
+ * (neither archived nor marked "Nicht verfügbar").
+ */
+export function isDriverActiveInSeason(driver: Driver): boolean {
+  if (driver.archived) return false;
+  if (driver.status === 'Nicht verfügbar') return false;
+  if (driver.seasonRole === 'Nicht verfügbar') return false;
+  return true;
+}
+
 export function getDriverStandings(
   seasonId: string,
   races: Race[],
@@ -100,8 +111,9 @@ export function getDriverStandings(
     }
   >();
 
-  // Initialize drivers assigned to this division (or all who participated)
+  // Initialize active drivers assigned to this division (drivers who actually raced in this season are always added below)
   drivers.forEach((d) => {
+    if (!isDriverActiveInSeason(d)) return;
     if (division === undefined || d.division === division) {
       map.set(d.id, {
         points: 0,

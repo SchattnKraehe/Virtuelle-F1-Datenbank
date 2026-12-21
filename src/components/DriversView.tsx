@@ -5,6 +5,7 @@ import {
   computeDriverStats,
   formatMarketValue,
   getTeamDivisionDrivers,
+  isDriverActiveInSeason,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
 } from '../lib/calculations';
 import { computeDriverCareerPhase, computeDriverDna } from '../lib/driverProfileMeta';
@@ -12,6 +13,7 @@ import { HELMET_PRESETS } from '../lib/seedData';
 import { Driver } from '../lib/types';
 import { DriverProfileView } from './DriverProfileView';
 import {
+  CollapsibleDriverSection,
   CountryFlag,
   DivisionSelector,
   DriverCarVisual,
@@ -42,7 +44,7 @@ export const DriversView: React.FC = () => {
 
   const [queryText, setQueryText] = useState('');
   const [teamFilter, setTeamFilter] = useState('all');
-  const [showArchived, setShowArchived] = useState(false);
+  const [otherOpen, setOtherOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'dossier' | 'grid'>('dossier');
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -53,12 +55,9 @@ export const DriversView: React.FC = () => {
   const [newDiv, setNewDiv] = useState(1);
   const [newBlank, setNewBlank] = useState(false);
 
-  const archivedCount = useMemo(() => drivers.filter((d) => d.archived).length, [drivers]);
-
   const filtered = useMemo(() => {
     return drivers
       .filter((d) => {
-        if (d.archived && !(isAdminMode && showArchived)) return false;
         if (hasMultipleDivisions && selectedDivision !== 'all' && d.division !== selectedDivision) {
           return false;
         }
@@ -69,7 +68,9 @@ export const DriversView: React.FC = () => {
         } else if (teamFilter === 'FREE_AGENT') {
           if (d.status !== 'Free Agent') return false;
         } else if (teamFilter === 'NOT_AVAILABLE') {
-          if (d.status !== 'Nicht verfügbar') return false;
+          if (d.status !== 'Nicht verfügbar' && d.seasonRole !== 'Nicht verfügbar' && !d.archived) {
+            return false;
+          }
         } else if (teamFilter !== 'all' && d.teamId !== teamFilter) {
           return false;
         }
@@ -86,14 +87,27 @@ export const DriversView: React.FC = () => {
         return true;
       })
       .sort((a, b) => b.baseOvr - a.baseOvr);
-  }, [drivers, teams, hasMultipleDivisions, selectedDivision, teamFilter, queryText, isAdminMode, showArchived]);
+  }, [drivers, teams, hasMultipleDivisions, selectedDivision, teamFilter, queryText]);
+
+  const filteredActive = useMemo(
+    () => filtered.filter((d) => isDriverActiveInSeason(d)),
+    [filtered]
+  );
+
+  const filteredOther = useMemo(
+    () => filtered.filter((d) => !isDriverActiveInSeason(d)),
+    [filtered]
+  );
 
   const activeDriver = useMemo(() => {
     if (selectedDriverId) {
-      return drivers.find((d) => d.id === selectedDriverId) ?? filtered[0] ?? null;
+      return drivers.find((d) => d.id === selectedDriverId) ?? filteredActive[0] ?? filteredOther[0] ?? null;
     }
-    return filtered[0] ?? null;
-  }, [selectedDriverId, drivers, filtered]);
+    return filteredActive[0] ?? filteredOther[0] ?? null;
+  }, [selectedDriverId, drivers, filteredActive, filteredOther]);
+
+  const isOtherSectionOpen =
+    otherOpen || teamFilter === 'NOT_AVAILABLE' || (queryText.trim().length > 0 && filteredOther.length > 0);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,7 +192,7 @@ export const DriversView: React.FC = () => {
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Alle ({filtered.length})</span>
+              <span>Alle ({filteredActive.length})</span>
             </button>
           </div>
         </div>
@@ -215,20 +229,6 @@ export const DriversView: React.FC = () => {
           ))}
         </select>
 
-        {isAdminMode && archivedCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setShowArchived((v) => !v)}
-            className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              showArchived
-                ? 'bg-[#EAB308]/20 border-[#EAB308]/50 text-[#FDE047]'
-                : 'bg-[#0D1318] border-white/12 text-slate-300 hover:text-white'
-            }`}
-          >
-            Archiv ({archivedCount}) {showArchived ? 'aus' : 'an'}
-          </button>
-        )}
-
         {isAdminMode && (
           <button
             type="button"
@@ -244,25 +244,36 @@ export const DriversView: React.FC = () => {
       {/* Quick Driver Switcher Dropdown (Matches screenshot) */}
       {viewMode === 'dossier' && (
         <div className="space-y-4">
-          <div>
-            <label htmlFor="quick-driver-select" className="block text-xs text-slate-400 mb-1.5">
-              Fahrer wechseln
-            </label>
-            <select
-              id="quick-driver-select"
-              value={activeDriver?.id ?? ''}
-              onChange={(e) => openDriverProfile(e.target.value)}
-              className="w-full max-w-md px-3.5 py-2.5 text-sm font-medium rounded-lg bg-[#0D1318] border border-white/14 text-white focus:outline-none focus:border-[#06B6D4] cursor-pointer"
-            >
-              {filtered.map((d) => {
-                const tm = teams.find((t) => t.id === d.teamId);
-                return (
-                  <option key={d.id} value={d.id}>
-                    #{d.number} · {d.name} · {tm?.shortName ?? 'FA'} · {d.archived ? 'Archiviert' : d.status}
-                  </option>
-                );
-              })}
-            </select>
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div className="flex-1 max-w-md">
+              <label htmlFor="quick-driver-select" className="block text-xs text-slate-400 mb-1.5">
+                Fahrer wechseln ({filteredActive.length} aktuelle Fahrer)
+              </label>
+              <select
+                id="quick-driver-select"
+                value={activeDriver?.id ?? ''}
+                onChange={(e) => openDriverProfile(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm font-medium rounded-lg bg-[#0D1318] border border-white/14 text-white focus:outline-none focus:border-[#06B6D4] cursor-pointer"
+              >
+                <optgroup label={`Aktuelle Fahrer (${filteredActive.length})`}>
+                  {filteredActive.map((d) => {
+                    const tm = teams.find((t) => t.id === d.teamId);
+                    return (
+                      <option key={d.id} value={d.id}>
+                        #{d.number} · {d.name} · {tm?.shortName ?? 'FA'} · {d.seasonRole ?? d.status}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+                {activeDriver && !isDriverActiveInSeason(activeDriver) && (
+                  <optgroup label="Ausgewählter sonstiger Fahrer">
+                    <option value={activeDriver.id}>
+                      #{activeDriver.number} · {activeDriver.name} · {activeDriver.archived ? 'Archiviert' : 'Nicht verfügbar'}
+                    </option>
+                  </optgroup>
+                )}
+              </select>
+            </div>
           </div>
 
           {activeDriver ? (
@@ -279,129 +290,200 @@ export const DriversView: React.FC = () => {
               Keine passenden Fahrer gefunden.
             </div>
           )}
+
+          {filteredOther.length > 0 && (
+            <CollapsibleDriverSection
+              title="Sonstige Fahrer"
+              subtitle="Nicht verfügbar oder archiviert"
+              count={filteredOther.length}
+              open={isOtherSectionOpen}
+              onToggle={() => setOtherOpen((v) => !v)}
+              tone="muted"
+            >
+              <div className="rounded-xl bg-[#0D1318] border border-white/[0.08] p-4 flex flex-wrap gap-2">
+                {filteredOther.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => openDriverProfile(d.id)}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                      activeDriver?.id === d.id
+                        ? 'bg-[#06B6D4]/15 border-[#06B6D4]/50 text-[#22D3EE]'
+                        : 'bg-[#090D12] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    <CountryFlag code={d.countryCode} alt={d.countryName} className="w-5 h-3.5" />
+                    <span className="font-mono text-slate-500">#{d.number}</span>
+                    <span className="font-medium">{d.name}</span>
+                    <span className="text-[10px] text-slate-500">
+                      ({d.archived ? 'Archiv' : 'Nicht verf.'})
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </CollapsibleDriverSection>
+          )}
         </div>
       )}
 
       {/* Optional Full Roster Grid */}
-      {viewMode === 'grid' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map((drv) => {
-            const team = teams.find((t) => t.id === drv.teamId);
-            const stats = computeDriverStats(drv, races, penalties, activeSeason.id);
-            const career = computeDriverCareerPhase(drv, seasons, races, drivers, teams, licenses, penalties);
-            const dna = computeDriverDna(drv, seasons, races, drivers, teams, licenses, penalties, activeSeason.id);
-            return (
-              <button
-                key={drv.id}
-                type="button"
-                onClick={() => {
-                  openDriverProfile(drv.id);
-                  setViewMode('dossier');
-                }}
-                className="group rounded-xl bg-[#0D1318] border border-white/[0.09] hover:border-[#06B6D4]/50 p-5 text-left transition-colors flex flex-col gap-4 cursor-pointer"
+      {viewMode === 'grid' && (() => {
+        const renderDriverCard = (drv: Driver, muted = false) => {
+          const team = teams.find((t) => t.id === drv.teamId);
+          const stats = computeDriverStats(drv, races, penalties);
+          const career = computeDriverCareerPhase(drv, seasons, races, drivers, teams, licenses, penalties);
+          const dna = computeDriverDna(drv, seasons, races, drivers, teams, licenses, penalties, activeSeason.id);
+          return (
+            <button
+              key={drv.id}
+              type="button"
+              onClick={() => {
+                openDriverProfile(drv.id);
+                setViewMode('dossier');
+              }}
+              className={`group rounded-xl bg-[#0D1318] border border-white/[0.09] hover:border-[#06B6D4]/50 p-5 text-left transition-all flex flex-col gap-4 cursor-pointer ${
+                muted ? 'opacity-75 hover:opacity-100' : ''
+              }`}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <HelmetImage
+                    src={getDriverPortraitUrl(drv)}
+                    alt={`Profil von ${drv.name}`}
+                    teamColor={team?.color}
+                    className="w-16 h-16"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                      <span className="font-mono text-[#22D3EE]">#{drv.number}</span>
+                      <span aria-hidden="true">·</span>
+                      <CountryFlag code={drv.countryCode} alt={drv.countryName} className="w-7 h-5" />
+                      {drv.isBlankProfile && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#EAB308]">Blanko</span>
+                        </>
+                      )}
+                    </div>
+                    <h3 className="font-display text-2xl font-bold text-white group-hover:text-[#22D3EE] transition-colors truncate flex items-center gap-1.5">
+                      <span className="truncate">{drv.name}</span>
+                      {drv.licensed === false ? (
+                        <span title="Ohne Lizenz — nur Team-Punkte" className="text-[#EF4444] shrink-0">
+                          <ShieldOff className="w-4 h-4" />
+                        </span>
+                      ) : (
+                        <span title="Aktive Lizenz" className="text-[#22D3EE] shrink-0">
+                          <ShieldCheck className="w-4 h-4" />
+                        </span>
+                      )}
+                    </h3>
+                    <div className="flex items-center gap-2 text-xs text-slate-400 mt-0.5 truncate">
+                      <TeamColorBar color={team?.color ?? '#64748B'} className="w-1 h-3 rounded-full" />
+                      <span className="truncate">
+                        {team?.name ?? drv.status}
+                        {drv.seasonRole && drv.seasonRole !== 'Nicht verfügbar' && !team
+                          ? ` · ${drv.seasonRole}`
+                          : ''}
+                      </span>
+                      {Boolean(activeSeason.licenseSettled) &&
+                        drv.status !== 'Nicht verfügbar' &&
+                        !drv.archived &&
+                        !hasPaidLicenseForSeason(drv.id, activeSeason.id) && (
+                          <span
+                            title="Lizenz für diese Saison noch offen – vor dem 1. Rennen buchen"
+                            className="text-[10px] font-semibold text-[#FBBF24] shrink-0"
+                          >
+                            · Lizenz offen
+                          </span>
+                        )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-2.5 py-1.5 rounded-lg bg-[#090D12] border border-[#EF4444]/45 text-center shrink-0">
+                  <div className="text-[9px] text-slate-400 leading-none">OVR</div>
+                  <div className="font-display text-2xl font-bold leading-tight text-white tabular-nums">
+                    {stats.computedOvr}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-[#070B0F] border border-white/[0.06] px-3 py-1.5">
+                <DriverCarVisual team={team} status={drv.status} variant="card" />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 truncate">
+                <span className={`truncate ${career.phase.accentClass}`}>{career.phase.label}</span>
+                <span aria-hidden="true" className="text-slate-600 shrink-0">·</span>
+                <span className="text-[#22D3EE] truncate">{dna.dna.label}</span>
+              </div>
+
+              <div className="pt-3 border-t border-white/[0.06] grid grid-cols-3 gap-2 text-xs tabular-nums">
+                <div>
+                  <div className="text-slate-500">Punkte</div>
+                  <div className="font-mono font-semibold text-white inline-flex items-center gap-1">
+                    <span>{stats.totalPoints}</span>
+                    {stats.wmDeduction && stats.wmDeduction > 0 ? (
+                      <span
+                        title={`${stats.rawPoints ?? stats.totalPoints} Pkt. − ${stats.wmDeduction} WM-Abzug`}
+                        className="text-[10px] text-[#FCA5A5]"
+                      >
+                        (−{stats.wmDeduction})
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Ø Rating</div>
+                  <div className="font-mono font-semibold text-[#22D3EE]">{stats.avgRating.toFixed(1)}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-slate-500">Marktwert</div>
+                  <div className="font-mono font-semibold text-[#EAB308]">{formatMarketValue(drv.marketValue)}</div>
+                </div>
+              </div>
+            </button>
+          );
+        };
+
+        return (
+          <div className="space-y-5">
+            {teamFilter !== 'NOT_AVAILABLE' && (
+              <CollapsibleDriverSection
+                title="Aktuelle Fahrer"
+                subtitle={activeSeason.name}
+                count={filteredActive.length}
+                defaultOpen={true}
               >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <HelmetImage
-                      src={getDriverPortraitUrl(drv)}
-                      alt={`Profil von ${drv.name}`}
-                      teamColor={team?.color}
-                      className="w-16 h-16"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                        <span className="font-mono text-[#22D3EE]">#{drv.number}</span>
-                        <span aria-hidden="true">·</span>
-                        <CountryFlag code={drv.countryCode} alt={drv.countryName} className="w-7 h-5" />
-                        {drv.isBlankProfile && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="text-[#EAB308]">Blanko</span>
-                          </>
-                        )}
-                      </div>
-                      <h3 className="font-display text-2xl font-bold text-white group-hover:text-[#22D3EE] transition-colors truncate flex items-center gap-1.5">
-                        <span className="truncate">{drv.name}</span>
-                        {drv.licensed === false ? (
-                          <span title="Ohne Lizenz — nur Team-Punkte" className="text-[#EF4444] shrink-0">
-                            <ShieldOff className="w-4 h-4" />
-                          </span>
-                        ) : (
-                          <span title="Aktive Lizenz" className="text-[#22D3EE] shrink-0">
-                            <ShieldCheck className="w-4 h-4" />
-                          </span>
-                        )}
-                      </h3>
-                      <div className="flex items-center gap-2 text-xs text-slate-400 mt-0.5 truncate">
-                        <TeamColorBar color={team?.color ?? '#64748B'} className="w-1 h-3 rounded-full" />
-                        <span className="truncate">
-                          {team?.name ?? drv.status}
-                          {drv.seasonRole && drv.seasonRole !== 'Nicht verfügbar' && !team
-                            ? ` · ${drv.seasonRole}`
-                            : ''}
-                        </span>
-                        {Boolean(activeSeason.licenseSettled) &&
-                          drv.status !== 'Nicht verfügbar' &&
-                          !drv.archived &&
-                          !hasPaidLicenseForSeason(drv.id, activeSeason.id) && (
-                            <span
-                              title="Lizenz für diese Saison noch offen – vor dem 1. Rennen buchen"
-                              className="text-[10px] font-semibold text-[#FBBF24] shrink-0"
-                            >
-                              · Lizenz offen
-                            </span>
-                          )}
-                      </div>
-                    </div>
+                {filteredActive.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {filteredActive.map((drv) => renderDriverCard(drv, false))}
                   </div>
+                ) : (
+                  <div className="rounded-xl bg-[#0D1318] border border-white/10 p-8 text-center text-sm text-slate-400">
+                    Keine passenden aktuellen Fahrer gefunden.
+                  </div>
+                )}
+              </CollapsibleDriverSection>
+            )}
 
-                  <div className="px-2.5 py-1.5 rounded-lg bg-[#090D12] border border-[#EF4444]/45 text-center shrink-0">
-                    <div className="text-[9px] text-slate-400 leading-none">OVR</div>
-                    <div className="font-display text-2xl font-bold leading-tight text-white tabular-nums">
-                      {stats.computedOvr}
-                    </div>
-                  </div>
+            {filteredOther.length > 0 && (
+              <CollapsibleDriverSection
+                title="Sonstige Fahrer"
+                subtitle="Nicht verfügbar oder archiviert"
+                count={filteredOther.length}
+                open={isOtherSectionOpen}
+                onToggle={() => setOtherOpen((v) => !v)}
+                tone="muted"
+              >
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {filteredOther.map((drv) => renderDriverCard(drv, true))}
                 </div>
-
-                <div className="rounded-lg bg-[#070B0F] border border-white/[0.06] px-3 py-1.5">
-                  <DriverCarVisual team={team} status={drv.status} variant="card" />
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 truncate">
-                  <span className={`truncate ${career.phase.accentClass}`}>{career.phase.label}</span>
-                  <span aria-hidden="true" className="text-slate-600 shrink-0">·</span>
-                  <span className="text-[#22D3EE] truncate">{dna.dna.label}</span>
-                </div>
-
-                <div className="pt-3 border-t border-white/[0.06] grid grid-cols-3 gap-2 text-xs tabular-nums">
-                  <div>
-                    <div className="text-slate-500">Punkte</div>
-                    <div className="font-mono font-semibold text-white inline-flex items-center gap-1">
-                      <span>{stats.totalPoints}</span>
-                      {stats.wmDeduction && stats.wmDeduction > 0 ? (
-                        <span
-                          title={`${stats.rawPoints ?? stats.totalPoints} Pkt. − ${stats.wmDeduction} WM-Abzug`}
-                          className="text-[10px] text-[#FCA5A5]"
-                        >
-                          (−{stats.wmDeduction})
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Ø Rating</div>
-                    <div className="font-mono font-semibold text-[#22D3EE]">{stats.avgRating.toFixed(1)}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-slate-500">Marktwert</div>
-                    <div className="font-mono font-semibold text-[#EAB308]">{formatMarketValue(drv.marketValue)}</div>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
+              </CollapsibleDriverSection>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Create Driver / Blank Profile Modal */}
       <ModalShell

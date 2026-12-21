@@ -65,8 +65,12 @@ export const AuthModal: React.FC = () => {
     <ModalShell
       open={loginModalOpen}
       onClose={() => setLoginModalOpen(false)}
-      title="Rolle & Anmeldung"
-      subtitle="Wähle zwischen Besucher, Fahrer, Teamchef, Ligaleiter oder Admin-Steuerung"
+      title={isCloudAdmin ? 'Rolle & Anmeldung' : 'Anmeldung'}
+      subtitle={
+        isCloudAdmin
+          ? 'Google-Konto verwalten oder Rollen-Ansicht testen'
+          : 'Melde dich mit deinem Google-Konto an, damit dir der Admin deine Rolle zuweisen kann'
+      }
       maxWidth="max-w-lg"
     >
       <div className="space-y-6">
@@ -173,15 +177,22 @@ export const AuthModal: React.FC = () => {
               Mit Google anmelden
             </button>
           )}
-          <p className="text-xs text-slate-500 mt-2">
-            Admin-Speicherung in Firestore ist für {ADMIN_EMAIL} freigeschaltet.
-          </p>
+          {isCloudAdmin ? (
+            <p className="text-xs text-slate-500 mt-2">
+              Admin-Speicherung in Firestore ist für {ADMIN_EMAIL} aktiv.
+            </p>
+          ) : (
+            <p className="text-xs text-slate-500 mt-2">
+              Nach der Anmeldung prüft der Admin dein Konto und schaltet deine Rolle (Fahrer, Teamchef oder Ligaleiter) frei.
+            </p>
+          )}
         </div>
 
-        {/* Interactive Prototype Role Switcher */}
+        {/* Interactive Role Preview Switcher — strictly Admin-only */}
+        {isCloudAdmin && (
         <div className="space-y-3">
           <div className="text-xs font-medium text-slate-400">
-            Direkt testen (Prototyp-Rollenwechsel)
+            Admin-Vorschau (Ansicht anderer Rollen testen)
           </div>
 
           <button
@@ -356,6 +367,7 @@ export const AuthModal: React.FC = () => {
             )}
           </button>
         </div>
+        )}
       </div>
     </ModalShell>
   );

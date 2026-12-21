@@ -10,9 +10,10 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
-import { computeDriverStats } from '../lib/calculations';
+import { computeDriverStats, isDriverActiveInSeason } from '../lib/calculations';
 import { Driver, FinanceCategory } from '../lib/types';
 import {
+  CollapsibleDriverSection,
   CountryFlag,
   DivisionSelector,
   ModalShell,
@@ -94,7 +95,7 @@ export const DriverFinancesView: React.FC = () => {
   const [search, setSearch] = useState('');
   const [teamFilter, setTeamFilter] = useState<string>('all');
   const [licenseFilter, setLicenseFilter] = useState<'all' | 'ok' | 'risk'>('all');
-  const [showArchived, setShowArchived] = useState(false);
+  const [otherOpen, setOtherOpen] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('balance');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
@@ -111,12 +112,13 @@ export const DriverFinancesView: React.FC = () => {
 
   const rows = useMemo<DriverFinanceRow[]>(() => {
     return drivers
-      .filter((d) => (isAdminMode && showArchived ? true : !d.archived))
       .filter((d) => !hasMultipleDivisions || selectedDivision === 'all' || d.division === selectedDivision)
       .filter((d) => {
         if (teamFilter === 'all') return true;
         if (teamFilter === 'FREE_AGENT') return d.status === 'Free Agent';
-        if (teamFilter === 'NOT_AVAILABLE') return d.status === 'Nicht verfügbar';
+        if (teamFilter === 'NOT_AVAILABLE') {
+          return d.status === 'Nicht verfügbar' || d.seasonRole === 'Nicht verfügbar' || Boolean(d.archived);
+        }
         return d.teamId === teamFilter;
       })
       .filter((d) => {
@@ -196,8 +198,6 @@ export const DriverFinancesView: React.FC = () => {
     teamFilter,
     licenseFilter,
     search,
-    isAdminMode,
-    showArchived,
   ]);
 
   const sortedRows = useMemo(() => {
@@ -242,13 +242,23 @@ export const DriverFinancesView: React.FC = () => {
     return copy;
   }, [rows, sortKey, sortDir]);
 
+  const activeRows = useMemo(
+    () => sortedRows.filter((r) => isDriverActiveInSeason(r.driver)),
+    [sortedRows]
+  );
+
+  const otherRows = useMemo(
+    () => sortedRows.filter((r) => !isDriverActiveInSeason(r.driver)),
+    [sortedRows]
+  );
+
   const kpis = useMemo(() => {
-    const totalBalance = rows.reduce((s, r) => s + r.balance, 0);
-    const totalIncome = rows.reduce((s, r) => s + r.income, 0);
-    const totalExpenses = rows.reduce((s, r) => s + r.expenses, 0);
-    const atRisk = rows.filter((r) => !r.likelyLicense).length;
+    const totalBalance = activeRows.reduce((s, r) => s + r.balance, 0);
+    const totalIncome = activeRows.reduce((s, r) => s + r.income, 0);
+    const totalExpenses = activeRows.reduce((s, r) => s + r.expenses, 0);
+    const atRisk = activeRows.filter((r) => !r.likelyLicense).length;
     return { totalBalance, totalIncome, totalExpenses, atRisk };
-  }, [rows]);
+  }, [activeRows]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -315,7 +325,6 @@ export const DriverFinancesView: React.FC = () => {
     setTxDriverId(null);
   };
 
-  const archivedCount = useMemo(() => drivers.filter((d) => d.archived).length, [drivers]);
   const txTargetDriver = useMemo(
     () => (txDriverId ? drivers.find((d) => d.id === txDriverId) ?? null : null),
     [txDriverId, drivers]
@@ -328,10 +337,10 @@ export const DriverFinancesView: React.FC = () => {
         subtitle={`Kontostände, Einnahmen, Ausgaben & Lizenz-Vorschau · ${activeSeason.name}`}
         right={
           <div className="flex flex-wrap items-center gap-2">
-            {isAdminMode && rows.length > 0 && (
+            {isAdminMode && (activeRows.length > 0 || otherRows.length > 0) && (
               <button
                 type="button"
-                onClick={() => openTxModal(rows[0].driver.id)}
+                onClick={() => openTxModal((activeRows[0] ?? otherRows[0]).driver.id)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#06B6D4] text-[#041218] hover:bg-[#22D3EE] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -364,7 +373,7 @@ export const DriverFinancesView: React.FC = () => {
           <div className="font-mono text-xl font-semibold text-white mt-2 tabular-nums">
             {formatEuroCompact(kpis.totalBalance)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">{rows.length} Fahrer in Ansicht</div>
+          <div className="text-[11px] text-slate-500 mt-1">{activeRows.length} aktuelle Fahrer</div>
         </div>
 
         <div className="rounded-xl bg-[#12161E] border border-white/8 p-4">
@@ -438,249 +447,273 @@ export const DriverFinancesView: React.FC = () => {
             <option value="ok">Ja (ausreichend)</option>
             <option value="risk">Nein (gefährdet)</option>
           </select>
-
-          {isAdminMode && archivedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowArchived((v) => !v)}
-              className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                showArchived
-                  ? 'bg-[#EAB308]/15 border-[#EAB308]/45 text-[#FDE047]'
-                  : 'bg-[#0D1318] border-white/10 text-slate-300 hover:text-white'
-              }`}
-            >
-              Archiv ({archivedCount})
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Exact 10-column Table matching user's sheet */}
-      <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs sm:text-sm text-left">
-            <thead className="bg-[#0E1218] text-[11px] sm:text-xs text-slate-300 border-b border-white/10">
-              <tr>
-                <th className="px-4 py-3 font-semibold whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('name')}
-                    className="inline-flex items-center gap-1.5 hover:text-white cursor-pointer"
-                  >
-                    <span>Fahrer</span>
-                    <SortIcon col="name" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('licensed')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Lizenz</span>
-                    <SortIcon col="licensed" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('points')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Punkte</span>
-                    <SortIcon col="points" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('balance')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Kontostand</span>
-                    <SortIcon col="balance" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('balanceBeforeSeason')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Kontostand vor Season</span>
-                    <SortIcon col="balanceBeforeSeason" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('income')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Einnahmen</span>
-                    <SortIcon col="income" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('expenses')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Ausgaben</span>
-                    <SortIcon col="expenses" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('turnover')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Umsatz</span>
-                    <SortIcon col="turnover" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('likelyLicense')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>vsl. Lizenzerhalt</span>
-                    <SortIcon col="likelyLicense" />
-                  </button>
-                </th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => handleSort('races')}
-                    className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
-                  >
-                    <span>Anzahl Rennen</span>
-                    <SortIcon col="races" />
-                  </button>
-                </th>
-                {isAdminMode && (
-                  <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">Aktion</th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/6 tabular-nums">
-              {sortedRows.map((row) => (
-                <tr
-                  key={row.driver.id}
-                  onClick={() => openDriverProfile(row.driver.id)}
-                  className="hover:bg-white/[0.035] cursor-pointer transition-colors"
-                >
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <div className="flex items-center gap-2.5">
-                      <TeamColorBar color={row.teamColor} className="w-1 h-4 rounded-full" />
-                      <CountryFlag
-                        code={row.driver.countryCode}
-                        alt={row.driver.countryName}
-                        className="w-6 h-4"
-                      />
-                      <span className="font-medium text-white">{row.driver.name}</span>
-                      {row.driver.archived && (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EAB308]/15 text-[#FDE047] border border-[#EAB308]/35">
-                          Archiv
+      {/* Exact 10-column Tables split into Aktuelle Fahrer (open) and Sonstige Fahrer (collapsed) */}
+      {(() => {
+        const renderFinanceTable = (tableRows: DriverFinanceRow[], muted = false) => (
+          <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm text-left">
+                <thead className="bg-[#0E1218] text-[11px] sm:text-xs text-slate-300 border-b border-white/10">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('name')}
+                        className="inline-flex items-center gap-1.5 hover:text-white cursor-pointer"
+                      >
+                        <span>Fahrer</span>
+                        <SortIcon col="name" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('licensed')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Lizenz</span>
+                        <SortIcon col="licensed" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('points')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Punkte</span>
+                        <SortIcon col="points" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('balance')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Kontostand</span>
+                        <SortIcon col="balance" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('balanceBeforeSeason')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Kontostand vor Season</span>
+                        <SortIcon col="balanceBeforeSeason" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('income')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Einnahmen</span>
+                        <SortIcon col="income" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('expenses')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Ausgaben</span>
+                        <SortIcon col="expenses" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('turnover')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Umsatz</span>
+                        <SortIcon col="turnover" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('likelyLicense')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>vsl. Lizenzerhalt</span>
+                        <SortIcon col="likelyLicense" />
+                      </button>
+                    </th>
+                    <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('races')}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>Anzahl Rennen</span>
+                        <SortIcon col="races" />
+                      </button>
+                    </th>
+                    {isAdminMode && (
+                      <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">Aktion</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/6 tabular-nums">
+                  {tableRows.map((row) => (
+                    <tr
+                      key={row.driver.id}
+                      onClick={() => openDriverProfile(row.driver.id)}
+                      className={`hover:bg-white/[0.035] cursor-pointer transition-colors ${
+                        muted ? 'opacity-75 hover:opacity-100' : ''
+                      }`}
+                    >
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="flex items-center gap-2.5">
+                          <TeamColorBar color={row.teamColor} className="w-1 h-4 rounded-full" />
+                          <CountryFlag
+                            code={row.driver.countryCode}
+                            alt={row.driver.countryName}
+                            className="w-6 h-4"
+                          />
+                          <span className="font-medium text-white">{row.driver.name}</span>
+                          {row.driver.archived ? (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EAB308]/15 text-[#FDE047] border border-[#EAB308]/35">
+                              Archiv
+                            </span>
+                          ) : row.driver.status === 'Nicht verfügbar' || row.driver.seasonRole === 'Nicht verfügbar' ? (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/8 text-slate-400 border border-white/12">
+                              Nicht verf.
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 rounded text-xs font-semibold ${
+                            row.hasLicense
+                              ? 'bg-[#22C55E]/15 text-[#4ADE80] border border-[#22C55E]/35'
+                              : 'bg-[#EF4444]/15 text-[#F87171] border border-[#EF4444]/35'
+                          }`}
+                        >
+                          {row.hasLicense ? 'vorhanden' : 'ohne'}
                         </span>
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-slate-200 whitespace-nowrap">
+                        {row.points}
+                      </td>
+                      <td
+                        className={`px-3 py-3 text-right font-mono font-semibold whitespace-nowrap ${
+                          row.balance < 0
+                            ? 'text-[#FCA5A5] bg-[#EF4444]/12'
+                            : 'text-white'
+                        }`}
+                      >
+                        {formatEuroFull(row.balance)}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-slate-300 whitespace-nowrap">
+                        {formatEuroFull(row.balanceBeforeSeason)}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-[#4ADE80] whitespace-nowrap">
+                        {formatEuroFull(row.income)}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-[#FCA5A5] whitespace-nowrap">
+                        {formatEuroFull(row.expenses)}
+                      </td>
+                      <td
+                        className={`px-3 py-3 text-right font-mono font-medium whitespace-nowrap ${
+                          row.turnover < 0 ? 'text-[#F87171]' : row.turnover > 0 ? 'text-[#22D3EE]' : 'text-slate-400'
+                        }`}
+                      >
+                        {formatEuroFull(row.turnover)}
+                      </td>
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
+                        <span
+                          title={`Aktuell ${formatEuroFull(row.balance)} · vsl. Lizenzgebühr ${formatEuroFull(row.licenseCost)}`}
+                          className={`inline-block min-w-[44px] px-2.5 py-0.5 rounded text-xs font-semibold ${
+                            row.likelyLicense
+                              ? 'bg-[#22C55E]/15 text-[#4ADE80] border border-[#22C55E]/35'
+                              : 'bg-[#EF4444]/15 text-[#F87171] border border-[#EF4444]/35'
+                          }`}
+                        >
+                          {row.likelyLicense ? 'Ja' : 'Nein'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-slate-200 whitespace-nowrap">
+                        {row.races}
+                      </td>
+                      {isAdminMode && (
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => openEditBalances(row, e)}
+                              title="Kontostände bearbeiten"
+                              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => openTxModal(row.driver.id, e)}
+                              title="Buchung erfassen"
+                              className="p-1.5 rounded-md text-slate-400 hover:text-[#22D3EE] hover:bg-[#06B6D4]/10 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
                       )}
-                    </div>
-                  </td>
-                  <td className="px-3 py-3 text-center whitespace-nowrap">
-                    <span
-                      className={`inline-block px-2.5 py-0.5 rounded text-xs font-semibold ${
-                        row.hasLicense
-                          ? 'bg-[#22C55E]/15 text-[#4ADE80] border border-[#22C55E]/35'
-                          : 'bg-[#EF4444]/15 text-[#F87171] border border-[#EF4444]/35'
-                      }`}
-                    >
-                      {row.hasLicense ? 'vorhanden' : 'ohne'}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-slate-200 whitespace-nowrap">
-                    {row.points}
-                  </td>
-                  <td
-                    className={`px-3 py-3 text-right font-mono font-semibold whitespace-nowrap ${
-                      row.balance < 0
-                        ? 'text-[#FCA5A5] bg-[#EF4444]/12'
-                        : 'text-white'
-                    }`}
-                  >
-                    {formatEuroFull(row.balance)}
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-slate-300 whitespace-nowrap">
-                    {formatEuroFull(row.balanceBeforeSeason)}
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-[#4ADE80] whitespace-nowrap">
-                    {formatEuroFull(row.income)}
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-[#FCA5A5] whitespace-nowrap">
-                    {formatEuroFull(row.expenses)}
-                  </td>
-                  <td
-                    className={`px-3 py-3 text-right font-mono font-medium whitespace-nowrap ${
-                      row.turnover < 0 ? 'text-[#F87171]' : row.turnover > 0 ? 'text-[#22D3EE]' : 'text-slate-400'
-                    }`}
-                  >
-                    {formatEuroFull(row.turnover)}
-                  </td>
-                  <td className="px-3 py-3 text-center whitespace-nowrap">
-                    <span
-                      title={`Aktuell ${formatEuroFull(row.balance)} · vsl. Lizenzgebühr ${formatEuroFull(row.licenseCost)}`}
-                      className={`inline-block min-w-[44px] px-2.5 py-0.5 rounded text-xs font-semibold ${
-                        row.likelyLicense
-                          ? 'bg-[#22C55E]/15 text-[#4ADE80] border border-[#22C55E]/35'
-                          : 'bg-[#EF4444]/15 text-[#F87171] border border-[#EF4444]/35'
-                      }`}
-                    >
-                      {row.likelyLicense ? 'Ja' : 'Nein'}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 text-right font-mono text-slate-200 whitespace-nowrap">
-                    {row.races}
-                  </td>
-                  {isAdminMode && (
-                    <td className="px-3 py-3 text-center whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => openEditBalances(row, e)}
-                          title="Kontostände bearbeiten"
-                          className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => openTxModal(row.driver.id, e)}
-                          title="Buchung erfassen"
-                          className="p-1.5 rounded-md text-slate-400 hover:text-[#22D3EE] hover:bg-[#06B6D4]/10 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    </tr>
+                  ))}
+                  {tableRows.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={isAdminMode ? 11 : 10}
+                        className="px-4 py-10 text-center text-sm text-slate-400"
+                      >
+                        Keine Fahrer für die aktuellen Filter gefunden.
+                      </td>
+                    </tr>
                   )}
-                </tr>
-              ))}
-              {sortedRows.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={isAdminMode ? 11 : 10}
-                    className="px-4 py-10 text-center text-sm text-slate-400"
-                  >
-                    Keine Fahrer für die aktuellen Filter gefunden.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+
+        return (
+          <div className="space-y-5">
+            {teamFilter !== 'NOT_AVAILABLE' && (
+              <CollapsibleDriverSection
+                title="Aktuelle Fahrer"
+                subtitle={activeSeason.name}
+                count={activeRows.length}
+                defaultOpen={true}
+              >
+                {renderFinanceTable(activeRows, false)}
+              </CollapsibleDriverSection>
+            )}
+
+            {otherRows.length > 0 && (
+              <CollapsibleDriverSection
+                title="Sonstige Fahrer"
+                subtitle="Nicht verfügbar oder archiviert"
+                count={otherRows.length}
+                open={otherOpen || teamFilter === 'NOT_AVAILABLE' || (search.trim().length > 0 && otherRows.length > 0)}
+                onToggle={() => setOtherOpen((v) => !v)}
+                tone="muted"
+              >
+                {renderFinanceTable(otherRows, true)}
+              </CollapsibleDriverSection>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Admin Edit Balances Modal */}
       <ModalShell

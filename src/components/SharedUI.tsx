@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Shield, Trophy, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Shield, Trophy, X } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
 import { countryCodeToFlag, getCountryFlagUrl, resolvePublicUrl } from '../lib/calculations';
 
@@ -320,6 +320,91 @@ export const TeamColorBar: React.FC<{ color: string; className?: string }> = ({
   color,
   className = 'w-1 h-4 rounded-full',
 }) => <span className={`inline-block shrink-0 ${className}`} style={{ backgroundColor: color }} />;
+
+export const CollapsibleDriverSection: React.FC<{
+  title: string;
+  subtitle?: string;
+  count: number;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onToggle?: () => void;
+  tone?: 'active' | 'muted';
+  children: React.ReactNode;
+}> = ({
+  title,
+  subtitle,
+  count,
+  defaultOpen = true,
+  open: controlledOpen,
+  onToggle,
+  tone = 'active',
+  children,
+}) => {
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
+
+  const handleToggle = () => {
+    if (onToggle) onToggle();
+    else setInternalOpen((prev) => !prev);
+  };
+
+  return (
+    <div className="space-y-3">
+      <button
+        type="button"
+        onClick={handleToggle}
+        aria-expanded={isOpen}
+        className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border transition-colors text-left cursor-pointer ${
+          tone === 'active'
+            ? 'bg-[#12161E] border-white/10 hover:border-[#06B6D4]/45'
+            : 'bg-[#0D1118] border-white/[0.07] hover:border-white/20'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          {isOpen ? (
+            <ChevronDown
+              className={`w-4 h-4 shrink-0 ${
+                tone === 'active' ? 'text-[#22D3EE]' : 'text-slate-400'
+              }`}
+            />
+          ) : (
+            <ChevronRight
+              className={`w-4 h-4 shrink-0 ${
+                tone === 'active' ? 'text-[#22D3EE]' : 'text-slate-400'
+              }`}
+            />
+          )}
+          <span
+            className={`font-display text-lg font-bold tracking-tight truncate ${
+              tone === 'active' ? 'text-white' : 'text-slate-300'
+            }`}
+          >
+            {title}
+          </span>
+          <span
+            className={`font-mono text-xs px-2 py-0.5 rounded border tabular-nums shrink-0 ${
+              tone === 'active'
+                ? 'bg-[#06B6D4]/12 border-[#06B6D4]/35 text-[#22D3EE]'
+                : 'bg-white/5 border-white/10 text-slate-400'
+            }`}
+          >
+            {count}
+          </span>
+          {subtitle && (
+            <span className="hidden sm:inline text-xs text-slate-500 truncate">
+              · {subtitle}
+            </span>
+          )}
+        </div>
+        <span className="text-[11px] font-medium text-slate-400 shrink-0">
+          {isOpen ? 'Einklappen' : 'Aufklappen'}
+        </span>
+      </button>
+
+      {isOpen && <div>{children}</div>}
+    </div>
+  );
+};
 
 export class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },

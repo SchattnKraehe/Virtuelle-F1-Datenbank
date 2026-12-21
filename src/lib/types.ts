@@ -15,6 +15,7 @@ export interface Season {
   licenseSettled?: boolean;
   licenseSettledAt?: string;
   licenseSettledCount?: number;
+  licenseResetTag?: string;
   updatedAt?: string;
 }
 

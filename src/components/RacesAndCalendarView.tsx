@@ -18,6 +18,7 @@ import {
   countryCodeToFlag,
   formatDateDE,
   formatDateTimeDE,
+  isDriverActiveInSeason,
   isPastRegistrationDeadline,
 } from '../lib/calculations';
 import { getWeatherMeta, normalizeRaceWeather, WEATHER_OPTIONS } from '../lib/driverProfileMeta';
@@ -154,7 +155,10 @@ export const RacesView: React.FC<{ calendarOnly?: boolean }> = ({ calendarOnly =
   const divDrivers = useMemo(
     () =>
       drivers.filter(
-        (d) => !d.isBlankProfile && (!hasMultipleDivisions || d.division === division)
+        (d) =>
+          !d.isBlankProfile &&
+          isDriverActiveInSeason(d) &&
+          (!hasMultipleDivisions || d.division === division)
       ),
     [drivers, hasMultipleDivisions, division]
   );
@@ -182,7 +186,9 @@ export const RacesView: React.FC<{ calendarOnly?: boolean }> = ({ calendarOnly =
         .reduce((max, r) => Math.max(max, r.round), 0) + 1;
     setRound(nextRound);
     setDate(getNextWednesdayIso());
-    const matching = drivers.filter((d) => !d.isBlankProfile && (!hasMultipleDivisions || d.division === baseDiv));
+    const matching = drivers.filter(
+      (d) => !d.isBlankProfile && isDriverActiveInSeason(d) && (!hasMultipleDivisions || d.division === baseDiv)
+    );
     setOrderIds(matching.slice(0, 6).map((d) => d.id));
     setCreateOpen(true);
   };
@@ -1210,7 +1216,9 @@ export const RacesView: React.FC<{ calendarOnly?: boolean }> = ({ calendarOnly =
                   onChange={(e) => {
                     const nextDiv = Number(e.target.value);
                     setDivision(nextDiv);
-                    const matching = drivers.filter((d) => !d.isBlankProfile && d.division === nextDiv);
+                    const matching = drivers.filter(
+                      (d) => !d.isBlankProfile && isDriverActiveInSeason(d) && d.division === nextDiv
+                    );
                     setOrderIds(matching.slice(0, 6).map((d) => d.id));
                   }}
                   className="w-full px-3 py-2 text-sm rounded-lg bg-[#0A0D12] border border-white/10 text-white"
