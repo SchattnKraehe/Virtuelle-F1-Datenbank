@@ -253,9 +253,23 @@ export const DriverProfileView: React.FC<{
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normalizedTeamId = draft.status === 'Teamfahrer' ? draft.teamId : '';
+    const effectiveRole: DriverSeasonRole =
+      draft.seasonRole === 'Nicht verfügbar' || draft.status === 'Nicht verfügbar'
+        ? 'Nicht verfügbar'
+        : draft.seasonRole === 'Stammfahrer' || draft.seasonRole === 'Ersatzfahrer'
+        ? draft.seasonRole
+        : draft.teamId
+        ? 'Stammfahrer'
+        : 'Ersatzfahrer';
+
+    const normalizedTeamId = effectiveRole === 'Nicht verfügbar' ? '' : draft.teamId;
     const normalizedStatus: DriverStatus =
-      draft.status === 'Teamfahrer' && !normalizedTeamId ? 'Free Agent' : draft.status;
+      effectiveRole === 'Nicht verfügbar'
+        ? 'Nicht verfügbar'
+        : normalizedTeamId
+        ? 'Teamfahrer'
+        : 'Free Agent';
+
     if (normalizedStatus === 'Teamfahrer' && normalizedTeamId) {
       const taken = getTeamDivisionDrivers(drivers, normalizedTeamId, draft.division, driver.id).length;
       if (taken >= MAX_DRIVERS_PER_TEAM_PER_DIVISION) {
@@ -265,14 +279,7 @@ export const DriverProfileView: React.FC<{
     const nextOvr = Math.round(
       draft.pace * 0.34 + draft.racecraft * 0.32 + draft.consistency * 0.22 + draft.experience * 0.12
     );
-    const derivedSeasonRole: DriverSeasonRole =
-      normalizedStatus === 'Nicht verfügbar'
-        ? 'Nicht verfügbar'
-        : draft.seasonRole === 'Stammfahrer' || draft.seasonRole === 'Ersatzfahrer'
-        ? draft.seasonRole
-        : normalizedStatus === 'Teamfahrer'
-        ? 'Stammfahrer'
-        : 'Ersatzfahrer';
+    const derivedSeasonRole: DriverSeasonRole = effectiveRole;
 
     const activatingWithoutPaidLicense =
       Boolean(activeSeason.licenseSettled) &&
@@ -414,8 +421,8 @@ export const DriverProfileView: React.FC<{
                   ? isNonDrivingPrincipal
                     ? `${displayTeam.name} · Teamchef`
                     : displayTeam.name
-                  : driver.status === 'Nicht verfügbar'
-                    ? 'Nicht verfügbar'
+                  : driver.status === 'Nicht verfügbar' || driver.seasonRole === 'Nicht verfügbar'
+                    ? 'Kein Team'
                     : 'Free Agent'}
               </span>
               {isPrincipal && !isNonDrivingPrincipal && (
@@ -433,14 +440,21 @@ export const DriverProfileView: React.FC<{
                 </>
               )}
               <span aria-hidden="true">·</span>
-              <span>{isNonDrivingPrincipal ? 'Teamchef (fährt nicht)' : driver.status}</span>
-              {driver.seasonRole && driver.seasonRole !== 'Nicht verfügbar' && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className={driver.seasonRole === 'Stammfahrer' ? 'text-[#22D3EE]' : 'text-[#FACC15]'}>
-                    {driver.seasonRole}
-                  </span>
-                </>
+              {isNonDrivingPrincipal ? (
+                <span>Teamchef (fährt nicht)</span>
+              ) : driver.status === 'Nicht verfügbar' || driver.seasonRole === 'Nicht verfügbar' ? (
+                <span className="text-[#FCA5A5]">Nicht verfügbar</span>
+              ) : (
+                <span
+                  className={
+                    (driver.seasonRole ?? (driver.status === 'Teamfahrer' ? 'Stammfahrer' : 'Ersatzfahrer')) ===
+                    'Stammfahrer'
+                      ? 'text-[#22D3EE]'
+                      : 'text-[#FACC15]'
+                  }
+                >
+                  {driver.seasonRole ?? (driver.status === 'Teamfahrer' ? 'Stammfahrer' : 'Ersatzfahrer')}
+                </span>
               )}
               {driver.isBlankProfile && (
                 <>
@@ -1324,36 +1338,9 @@ export const DriverProfileView: React.FC<{
 
           {isAdminMode && (
             <>
-              <div className="pt-4 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="pt-4 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Status</label>
-                  <select
-                    value={draft.status}
-                    onChange={(e) => {
-                      const nextStatus = e.target.value as DriverStatus;
-                      setDraft({
-                        ...draft,
-                        status: nextStatus,
-                        teamId: nextStatus === 'Teamfahrer' ? draft.teamId : '',
-                        seasonRole:
-                          nextStatus === 'Nicht verfügbar'
-                            ? 'Nicht verfügbar'
-                            : nextStatus === 'Teamfahrer'
-                            ? 'Stammfahrer'
-                            : draft.seasonRole === 'Stammfahrer'
-                            ? 'Stammfahrer'
-                            : 'Ersatzfahrer',
-                      });
-                    }}
-                    className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white"
-                  >
-                    <option value="Teamfahrer">Teamfahrer</option>
-                    <option value="Free Agent">Free Agent</option>
-                    <option value="Nicht verfügbar">Nicht verfügbar</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Saisonrolle</label>
+                  <label className="block text-xs text-slate-400 mb-1">Rolle</label>
                   <select
                     value={
                       draft.seasonRole ??
@@ -1368,13 +1355,13 @@ export const DriverProfileView: React.FC<{
                       setDraft({
                         ...draft,
                         seasonRole: nextRole,
+                        teamId: nextRole === 'Nicht verfügbar' ? '' : draft.teamId,
                         status:
                           nextRole === 'Nicht verfügbar'
                             ? 'Nicht verfügbar'
-                            : draft.status === 'Nicht verfügbar'
-                            ? 'Free Agent'
-                            : draft.status,
-                        teamId: nextRole === 'Nicht verfügbar' ? '' : draft.teamId,
+                            : draft.teamId
+                            ? 'Teamfahrer'
+                            : 'Free Agent',
                       });
                     }}
                     className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white"
@@ -1389,15 +1376,22 @@ export const DriverProfileView: React.FC<{
                     Team (max. {MAX_DRIVERS_PER_TEAM_PER_DIVISION} pro Division)
                   </label>
                   <select
-                    value={draft.status === 'Teamfahrer' ? draft.teamId : ''}
-                    disabled={draft.status !== 'Teamfahrer'}
+                    value={
+                      (draft.seasonRole === 'Nicht verfügbar' || draft.status === 'Nicht verfügbar')
+                        ? ''
+                        : draft.teamId
+                    }
+                    disabled={draft.seasonRole === 'Nicht verfügbar' || draft.status === 'Nicht verfügbar'}
                     onChange={(e) => {
                       const nextTeamId = e.target.value;
                       setDraft({
                         ...draft,
                         teamId: nextTeamId,
                         status: nextTeamId ? 'Teamfahrer' : 'Free Agent',
-                        seasonRole: nextTeamId ? 'Stammfahrer' : draft.seasonRole,
+                        seasonRole:
+                          nextTeamId && draft.seasonRole === 'Nicht verfügbar'
+                            ? 'Stammfahrer'
+                            : draft.seasonRole ?? (nextTeamId ? 'Stammfahrer' : 'Ersatzfahrer'),
                       });
                     }}
                     className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white disabled:opacity-50"
