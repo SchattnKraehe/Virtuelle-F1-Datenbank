@@ -78,6 +78,11 @@ export interface DriverContract {
   bonusAmount?: number;
   bonusConditions?: ContractObjectiveCondition;
   clauseText?: string;
+  payoutSeasonId?: string;
+  paidSalaryAmount?: number;
+  paidSponsorAmount?: number;
+  paidTeamId?: string;
+  paidAt?: string;
   updatedAt?: string;
 }
 
@@ -89,6 +94,7 @@ export interface Driver {
   countryName: string;
   status: DriverStatus;
   teamId: string; // "" for Free Agent
+  principalTeamId?: string; // optional team assignment for non-driving Teamchef (TC)
   division: number; // 1-indexed division assignment for active season
   helmetUrl: string;
   avatarUrl?: string; // custom uploaded profile picture

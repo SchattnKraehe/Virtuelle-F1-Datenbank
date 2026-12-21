@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, FileText, ShieldAlert } from 'lucide-react';
-import { formatCurrency, formatDateDE } from '../lib/calculations';
+import { ArrowLeftRight, Award, CheckCircle2, FileText, ShieldAlert, UserX } from 'lucide-react';
+import {
+  formatCurrency,
+  formatDateDE,
+  getTeamDivisionDrivers,
+  MAX_DRIVERS_PER_TEAM_PER_DIVISION,
+} from '../lib/calculations';
 import {
   CONTRACT_MIN_SALARY,
   CONTRACT_MIN_SEVERANCE,
@@ -14,12 +19,27 @@ interface ContractModalProps {
   open: boolean;
   onClose: () => void;
   driver: Driver;
+  drivers: Driver[];
   team?: Team;
   teams: Team[];
   driverLicense?: License;
   activeLoan?: DriverLoan;
+  activeSeasonId?: string;
+  activeSeasonName?: string;
   isAdminMode: boolean;
   onSaveContract: (contract: DriverContract) => Promise<void>;
+  onTerminateContract: (params: {
+    nextRole: 'Ersatzfahrer' | 'Nicht verfügbar';
+    paySeverance?: boolean;
+    severanceAmount?: number;
+  }) => Promise<void>;
+  onExecuteReleaseClause: (params: {
+    direction: 'team_to_team' | 'driver_to_team' | 'team_to_driver';
+    amount: number;
+    buyerTeamId?: string;
+    moveToBuyerTeam?: boolean;
+    nextRole?: 'Ersatzfahrer' | 'Nicht verfügbar';
+  }) => Promise<void>;
 }
 
 function formatConditions(cond?: ContractObjectiveCondition): string {
@@ -35,23 +55,53 @@ export const ContractModal: React.FC<ContractModalProps> = ({
   open,
   onClose,
   driver,
+  drivers,
   team,
   teams,
   driverLicense,
   activeLoan,
+  activeSeasonId,
+  activeSeasonName,
   isAdminMode,
   onSaveContract,
+  onTerminateContract,
+  onExecuteReleaseClause,
 }) => {
   const existing = driver.contract;
+  const isPaidForActiveSeason = Boolean(
+    existing && activeSeasonId && existing.payoutSeasonId === activeSeasonId
+  );
   const detectedPrincipal = Boolean(
-    team?.principal &&
-      team.principal.trim().toLowerCase() === driver.name.trim().toLowerCase()
+    driver.principalTeamId ||
+      (team?.principal &&
+        team.principal.trim().toLowerCase() === driver.name.trim().toLowerCase()) ||
+      (Boolean(driver.ownerUid) && Boolean(team?.principalUid) && team?.principalUid === driver.ownerUid)
   );
 
   const [editing, setEditing] = useState(false);
+  const [actionPanel, setActionPanel] = useState<'none' | 'terminate' | 'clause'>('none');
+  const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const [teamId, setTeamId] = useState(existing?.teamId || driver.teamId || '');
+  // Terminate contract state
+  const [termNextRole, setTermNextRole] = useState<'Ersatzfahrer' | 'Nicht verfügbar'>('Ersatzfahrer');
+  const [termPaySeverance, setTermPaySeverance] = useState(false);
+  const [termSeveranceAmount, setTermSeveranceAmount] = useState(
+    String(existing?.severance ?? CONTRACT_MIN_SEVERANCE)
+  );
+
+  // Release clause state
+  const [clauseDirection, setClauseDirection] = useState<
+    'team_to_team' | 'driver_to_team' | 'team_to_driver'
+  >('team_to_team');
+  const [clauseBuyerTeamId, setClauseBuyerTeamId] = useState('');
+  const [clauseMoveToBuyer, setClauseMoveToBuyer] = useState(true);
+  const [clauseAmount, setClauseAmount] = useState(
+    String(existing?.releaseClause ?? existing?.severance ?? driver.marketValue)
+  );
+  const [clauseNextRole, setClauseNextRole] = useState<'Ersatzfahrer' | 'Nicht verfügbar'>('Ersatzfahrer');
+
+  const [teamId, setTeamId] = useState(existing?.teamId || driver.teamId || driver.principalTeamId || team?.id || '');
   const [termSeasons, setTermSeasons] = useState<1 | 2>(existing?.termSeasons ?? 1);
   const [extensionIncreasePct, setExtensionIncreasePct] = useState<string>(
     String(existing?.extensionSalaryIncreasePct ?? 10)
@@ -79,12 +129,17 @@ export const ContractModal: React.FC<ContractModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const c = driver.contract;
-    const tm = teams.find((t) => t.id === (c?.teamId || driver.teamId));
+    const fallbackTeamId = c?.teamId || driver.teamId || driver.principalTeamId || team?.id || '';
+    const tm = teams.find((t) => t.id === fallbackTeamId);
     const isTc =
       c?.isTeamPrincipal ??
-      Boolean(tm?.principal && tm.principal.trim().toLowerCase() === driver.name.trim().toLowerCase());
+      Boolean(
+        driver.principalTeamId ||
+          (tm?.principal && tm.principal.trim().toLowerCase() === driver.name.trim().toLowerCase()) ||
+          (Boolean(driver.ownerUid) && Boolean(tm?.principalUid) && tm?.principalUid === driver.ownerUid)
+      );
 
-    setTeamId(c?.teamId || driver.teamId || '');
+    setTeamId(fallbackTeamId);
     setTermSeasons(c?.termSeasons ?? 1);
     setExtensionIncreasePct(String(c?.extensionSalaryIncreasePct ?? 10));
     setAutoExtendEnabled(Boolean(c?.autoExtendEnabled));
@@ -104,6 +159,17 @@ export const ContractModal: React.FC<ContractModalProps> = ({
     setClauseText(c?.clauseText ?? '');
     setError('');
     setEditing(!c && isAdminMode);
+    setActionPanel('none');
+    setActionBusy(false);
+    setTermNextRole('Ersatzfahrer');
+    setTermPaySeverance(false);
+    setTermSeveranceAmount(String(c?.severance ?? CONTRACT_MIN_SEVERANCE));
+    const otherTeams = teams.filter((t) => t.id !== (c?.teamId || driver.teamId));
+    setClauseDirection('team_to_team');
+    setClauseBuyerTeamId(otherTeams[0]?.id ?? '');
+    setClauseMoveToBuyer(true);
+    setClauseAmount(String(c?.releaseClause ?? c?.severance ?? driver.marketValue));
+    setClauseNextRole('Ersatzfahrer');
   }, [open, driver, teams, isAdminMode]);
 
   const selectedSponsor = getSponsorById(editing ? sponsorId : existing?.sponsorId);
@@ -221,6 +287,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
               type="button"
               onClick={() => {
                 setError('');
+                setActionPanel('none');
                 setEditing((v) => !v);
               }}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-[#06B6D4]/45 text-[#22D3EE] hover:bg-[#06B6D4]/15 cursor-pointer"
@@ -234,6 +301,41 @@ export const ContractModal: React.FC<ContractModalProps> = ({
         {!editing ? (
           existing ? (
             <div className="space-y-4">
+              {isPaidForActiveSeason ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#4ADE80]/10 border border-[#4ADE80]/30 px-3.5 py-2.5 text-xs text-[#86EFAC]">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-[#4ADE80]" />
+                    <span>
+                      Sofortauszahlung ({activeSeasonName ?? 'aktuelle Saison'}) verbucht:{' '}
+                      <strong className="font-mono text-white">
+                        +{formatCurrency((existing.paidSalaryAmount ?? existing.salary) + (existing.paidSponsorAmount ?? 0))}
+                      </strong>{' '}
+                      aufs Fahrerkonto
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                isAdminMode && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#EAB308]/10 border border-[#EAB308]/35 px-3.5 py-2.5 text-xs text-[#FDE68A]">
+                    <span>
+                      Gehalt ({formatCurrency(existing.salary)})
+                      {selectedSponsor && selectedSponsor.instantPayment > 0
+                        ? ` + Sponsor-Sofortzahlung (${formatCurrency(selectedSponsor.instantPayment)})`
+                        : ''}{' '}
+                      wurden für {activeSeasonName ?? 'diese Saison'} noch nicht aufs Konto gebucht.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSaveContract(existing)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EAB308] text-[#090D12] font-semibold hover:bg-[#FACC15] transition-colors cursor-pointer shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Jetzt aufs Konto buchen</span>
+                    </button>
+                  </div>
+                )
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#090E13] border border-white/[0.08] p-4 text-sm">
                 <div>
                   <div className="text-[11px] text-slate-400">Team</div>
@@ -345,11 +447,399 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                   )}
                 </div>
               )}
+              {isAdminMode && (
+                <div className="pt-2 border-t border-white/[0.08] space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setActionPanel((p) => (p === 'terminate' ? 'none' : 'terminate'));
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        actionPanel === 'terminate'
+                          ? 'bg-[#EF4444]/20 border-[#EF4444]/60 text-white'
+                          : 'bg-[#EF4444]/10 border-[#EF4444]/35 text-[#FCA5A5] hover:bg-[#EF4444]/20'
+                      }`}
+                    >
+                      <UserX className="w-3.5 h-3.5" />
+                      <span>Vertrag auflösen</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setActionPanel((p) => (p === 'clause' ? 'none' : 'clause'));
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        actionPanel === 'clause'
+                          ? 'bg-[#EAB308]/20 border-[#EAB308]/60 text-white'
+                          : 'bg-[#EAB308]/10 border-[#EAB308]/35 text-[#FDE047] hover:bg-[#EAB308]/20'
+                      }`}
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      <span>Ausstiegsklausel ziehen</span>
+                    </button>
+                  </div>
+
+                  {error && actionPanel !== 'none' && (
+                    <div className="flex items-start gap-2 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 px-3.5 py-2 text-xs text-[#FCA5A5]">
+                      <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  {/* PANEL 1: VERTRAG AUFLÖSEN */}
+                  {actionPanel === 'terminate' && (
+                    <div className="rounded-xl bg-[#090E13] border border-[#EF4444]/40 p-4 space-y-4">
+                      <div>
+                        <div className="text-xs font-semibold uppercase tracking-[0.1em] text-[#FCA5A5]">
+                          Vertrag auflösen · {driver.name}
+                        </div>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Das Cockpit bei <strong className="text-white">{contractTeam?.name ?? 'Team'}</strong> wird freigegeben und der Vertrag entfernt.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="text-xs text-slate-300 font-medium">
+                          Neuer Status für {driver.name} (per Klick wählen):
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setTermNextRole('Ersatzfahrer')}
+                            className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                              termNextRole === 'Ersatzfahrer'
+                                ? 'bg-[#06B6D4]/15 border-[#06B6D4] text-white'
+                                : 'bg-[#060A0E] border-white/10 text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold">Ersatzfahrer (Free Agent)</div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              Bleibt als Free Agent / Ersatzfahrer aktiv
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTermNextRole('Nicht verfügbar')}
+                            className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                              termNextRole === 'Nicht verfügbar'
+                                ? 'bg-[#EF4444]/15 border-[#EF4444] text-white'
+                                : 'bg-[#060A0E] border-white/10 text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold">Nicht verfügbar</div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              Fahrer hört auf · wechselt in „Sonstige Fahrer“
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 rounded-lg bg-[#060A0E] border border-white/[0.08] p-3">
+                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={termPaySeverance}
+                            onChange={(e) => setTermPaySeverance(e.target.checked)}
+                            className="accent-[#EF4444]"
+                          />
+                          <span>
+                            Abfindung auszahlen ({contractTeam?.shortName ?? 'Team'} → {driver.name})
+                          </span>
+                        </label>
+                        {termPaySeverance && (
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">Abfindungsbetrag (€)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step={1}
+                              value={termSeveranceAmount}
+                              onChange={(e) => setTermSeveranceAmount(e.target.value)}
+                              className="w-full sm:max-w-xs px-2.5 py-1.5 text-xs font-mono rounded-lg bg-[#0D1318] border border-white/12 text-white"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setActionPanel('none')}
+                          disabled={actionBusy}
+                          className="px-3.5 py-1.5 text-xs rounded-lg border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          Abbrechen
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionBusy}
+                          onClick={async () => {
+                            setActionBusy(true);
+                            try {
+                              await onTerminateContract({
+                                nextRole: termNextRole,
+                                paySeverance: termPaySeverance,
+                                severanceAmount: termPaySeverance
+                                  ? Math.max(0, Math.round(Number(termSeveranceAmount) || 0))
+                                  : 0,
+                              });
+                              setActionPanel('none');
+                              onClose();
+                            } finally {
+                              setActionBusy(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg bg-[#DC2626] text-white hover:bg-[#EF4444] disabled:opacity-50 cursor-pointer"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          <span>{actionBusy ? 'Wird aufgelöst …' : 'Vertrag endgültig auflösen'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PANEL 2: AUSSTIEGSKLAUSEL ZIEHEN */}
+                  {actionPanel === 'clause' && (() => {
+                    const otherTeams = teams.filter((t) => t.id !== contractTeam?.id);
+                    const buyerTeam = otherTeams.find((t) => t.id === clauseBuyerTeamId);
+                    const buyerTaken = buyerTeam
+                      ? getTeamDivisionDrivers(drivers, buyerTeam.id, driver.division, driver.id).length
+                      : 0;
+                    const buyerHasSlot = Boolean(buyerTeam && buyerTaken < MAX_DRIVERS_PER_TEAM_PER_DIVISION);
+                    const amountNum = Math.max(0, Math.round(Number(clauseAmount) || 0));
+
+                    return (
+                      <div className="rounded-xl bg-[#090E13] border border-[#EAB308]/45 p-4 space-y-4">
+                        <div>
+                          <div className="text-xs font-semibold uppercase tracking-[0.1em] text-[#FDE047]">
+                            Ausstiegsklausel ziehen · {driver.name}
+                          </div>
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            Wähle per Klick, wer wen auszahlt. Der Betrag wird sofort verbucht und der alte Vertrag beendet.
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="text-xs text-slate-300 font-medium">Wer zahlt wen aus?</div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setClauseDirection('team_to_team')}
+                              className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                                clauseDirection === 'team_to_team'
+                                  ? 'bg-[#EAB308]/15 border-[#EAB308] text-white'
+                                  : 'bg-[#060A0E] border-white/10 text-slate-300 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="text-xs font-semibold">Neues Team → {contractTeam?.shortName ?? 'Team'}</div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                Anderes Team kauft Fahrer heraus
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setClauseDirection('driver_to_team')}
+                              className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                                clauseDirection === 'driver_to_team'
+                                  ? 'bg-[#EAB308]/15 border-[#EAB308] text-white'
+                                  : 'bg-[#060A0E] border-white/10 text-slate-300 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="text-xs font-semibold">{driver.name} → {contractTeam?.shortName ?? 'Team'}</div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                Fahrer kauft sich selbst frei
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setClauseDirection('team_to_driver')}
+                              className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                                clauseDirection === 'team_to_driver'
+                                  ? 'bg-[#EAB308]/15 border-[#EAB308] text-white'
+                                  : 'bg-[#060A0E] border-white/10 text-slate-300 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="text-xs font-semibold">{contractTeam?.shortName ?? 'Team'} → {driver.name}</div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                Team zahlt Fahrer aus
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+
+                        {clauseDirection === 'team_to_team' && (
+                          <div className="space-y-2 rounded-lg bg-[#060A0E] border border-white/[0.08] p-3">
+                            <label className="block text-xs text-slate-400">Zahlendes (neues) Team *</label>
+                            <select
+                              value={clauseBuyerTeamId}
+                              onChange={(e) => setClauseBuyerTeamId(e.target.value)}
+                              className="w-full px-3 py-2 text-xs rounded-lg bg-[#0D1318] border border-white/12 text-white"
+                            >
+                              <option value="">— Team wählen —</option>
+                              {otherTeams.map((t) => {
+                                const taken = getTeamDivisionDrivers(
+                                  drivers,
+                                  t.id,
+                                  driver.division,
+                                  driver.id
+                                ).length;
+                                return (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name} ({taken}/{MAX_DRIVERS_PER_TEAM_PER_DIVISION} Cockpits)
+                                  </option>
+                                );
+                              })}
+                            </select>
+                            {buyerTeam && (
+                              <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
+                                <input
+                                  type="checkbox"
+                                  disabled={!buyerHasSlot}
+                                  checked={buyerHasSlot && clauseMoveToBuyer}
+                                  onChange={(e) => setClauseMoveToBuyer(e.target.checked)}
+                                  className="accent-[#EAB308]"
+                                />
+                                <span>
+                                  {buyerHasSlot
+                                    ? `Fahrer direkt zu ${buyerTeam.name} verschieben (als Stammfahrer)`
+                                    : `${buyerTeam.name} hat aktuell 2/2 Cockpits belegt – Fahrer wird erst als Free Agent frei`}
+                                </span>
+                              </label>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs text-slate-400 mb-1">Auszahlungsbetrag (€) *</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step={1}
+                              value={clauseAmount}
+                              onChange={(e) => setClauseAmount(e.target.value)}
+                              className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-[#060A0E] border border-white/12 text-white"
+                            />
+                          </div>
+                          {!(clauseDirection === 'team_to_team' && buyerHasSlot && clauseMoveToBuyer) && (
+                            <div>
+                              <label className="block text-xs text-slate-400 mb-1">Status danach</label>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setClauseNextRole('Ersatzfahrer')}
+                                  className={`px-2.5 py-2 text-xs font-medium rounded-lg border cursor-pointer ${
+                                    clauseNextRole === 'Ersatzfahrer'
+                                      ? 'bg-[#06B6D4]/15 border-[#06B6D4] text-white'
+                                      : 'bg-[#060A0E] border-white/10 text-slate-400'
+                                  }`}
+                                >
+                                  Ersatzfahrer
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setClauseNextRole('Nicht verfügbar')}
+                                  className={`px-2.5 py-2 text-xs font-medium rounded-lg border cursor-pointer ${
+                                    clauseNextRole === 'Nicht verfügbar'
+                                      ? 'bg-[#EF4444]/15 border-[#EF4444] text-white'
+                                      : 'bg-[#060A0E] border-white/10 text-slate-400'
+                                  }`}
+                                >
+                                  Nicht verf.
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-lg bg-[#EAB308]/10 border border-[#EAB308]/30 px-3 py-2 text-xs text-[#FDE68A] font-mono">
+                          {clauseDirection === 'team_to_team'
+                            ? `${buyerTeam?.shortName ?? 'Neues Team'} (−${formatCurrency(amountNum)}) → ${contractTeam?.shortName ?? 'Altes Team'} (+${formatCurrency(amountNum)})`
+                            : clauseDirection === 'driver_to_team'
+                              ? `${driver.name} (−${formatCurrency(amountNum)}) → ${contractTeam?.shortName ?? 'Team'} (+${formatCurrency(amountNum)})`
+                              : `${contractTeam?.shortName ?? 'Team'} (−${formatCurrency(amountNum)}) → ${driver.name} (+${formatCurrency(amountNum)})`}
+                        </div>
+
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActionPanel('none')}
+                            disabled={actionBusy}
+                            className="px-3.5 py-1.5 text-xs rounded-lg border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            Abbrechen
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={async () => {
+                              if (clauseDirection === 'team_to_team' && !clauseBuyerTeamId) {
+                                setError('Bitte das zahlende Team auswählen.');
+                                return;
+                              }
+                              setError('');
+                              setActionBusy(true);
+                              try {
+                                await onExecuteReleaseClause({
+                                  direction: clauseDirection,
+                                  amount: amountNum,
+                                  buyerTeamId: clauseDirection === 'team_to_team' ? clauseBuyerTeamId : undefined,
+                                  moveToBuyerTeam: clauseDirection === 'team_to_team' && buyerHasSlot && clauseMoveToBuyer,
+                                  nextRole: clauseNextRole,
+                                });
+                                setActionPanel('none');
+                                onClose();
+                              } finally {
+                                setActionBusy(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg bg-[#EAB308] text-[#090D12] hover:bg-[#FACC15] disabled:opacity-50 cursor-pointer"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                            <span>{actionBusy ? 'Wird verbucht …' : 'Ausstiegsklausel jetzt ausführen'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           ) : (
-            <div className="rounded-xl bg-[#090E13] border border-white/[0.08] p-6 text-center text-sm text-slate-400">
-              Für <strong className="text-white">{driver.name}</strong> ist noch kein detaillierter Vertrag hinterlegt.
-              {isAdminMode && ' Klicke oben auf „Vertrag anlegen“, um alle Pflicht- und Bonusbestandteile zu erfassen.'}
+            <div className="space-y-3">
+              <div className="rounded-xl bg-[#090E13] border border-white/[0.08] p-6 text-center text-sm text-slate-400">
+                Für <strong className="text-white">{driver.name}</strong> ist noch kein detaillierter Vertrag hinterlegt.
+                {isAdminMode && ' Klicke oben auf „Vertrag anlegen“, um alle Pflicht- und Bonusbestandteile zu erfassen.'}
+              </div>
+              {isAdminMode && driver.status === 'Teamfahrer' && driver.teamId && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onTerminateContract({ nextRole: 'Ersatzfahrer' });
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/35 text-[#FCA5A5] hover:bg-[#EF4444]/20 cursor-pointer"
+                  >
+                    <UserX className="w-3.5 h-3.5" />
+                    <span>Cockpit freigeben → Ersatzfahrer</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onTerminateContract({ nextRole: 'Nicht verfügbar' });
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/35 text-[#FCA5A5] hover:bg-[#EF4444]/20 cursor-pointer"
+                  >
+                    <UserX className="w-3.5 h-3.5" />
+                    <span>Cockpit freigeben → Nicht verfügbar</span>
+                  </button>
+                </div>
+              )}
             </div>
           )
         ) : (
@@ -662,6 +1152,24 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                   className="w-full px-3 py-2 text-xs rounded-lg bg-[#060A0E] border border-white/12 text-white placeholder:text-slate-500 resize-y"
                 />
               </div>
+            </div>
+
+            <div className="rounded-xl bg-[#06B6D4]/8 border border-[#06B6D4]/25 px-3.5 py-2.5 text-xs text-slate-200">
+              {isPaidForActiveSeason ? (
+                <span>
+                  Bereits für {activeSeasonName ?? 'diese Saison'} ausgezahlt. Änderungen an Gehalt oder Sponsor werden beim Speichern automatisch als Differenz auf dem Konto verrechnet.
+                </span>
+              ) : (
+                <span>
+                  Beim Speichern werden <strong className="font-mono text-[#22D3EE]">+{formatCurrency(salaryNum)}</strong> Gehalt
+                  {selectedSponsor && selectedSponsor.instantPayment > 0 ? (
+                    <>
+                      {' '}und <strong className="font-mono text-[#FDE047]">+{formatCurrency(selectedSponsor.instantPayment)}</strong> Sponsor-Sofortzahlung
+                    </>
+                  ) : null}{' '}
+                  <strong>sofort</strong> dem Fahrerkonto gutgeschrieben (Gehalt wird dem Teamkonto belastet).
+                </span>
+              )}
             </div>
 
             <div className="flex justify-end gap-2">

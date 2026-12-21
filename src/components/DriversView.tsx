@@ -4,6 +4,7 @@ import { useLeague } from '../context/LeagueContext';
 import {
   computeDriverStats,
   formatMarketValue,
+  getDriverDisplayTeam,
   getTeamDivisionDrivers,
   isDriverActiveInSeason,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
@@ -61,27 +62,28 @@ export const DriversView: React.FC = () => {
         if (hasMultipleDivisions && selectedDivision !== 'all' && d.division !== selectedDivision) {
           return false;
         }
+        const { team: displayTeam, isNonDrivingPrincipal } = getDriverDisplayTeam(d, teams);
         if (teamFilter === 'ROLE_STAMM') {
           if (d.seasonRole !== 'Stammfahrer') return false;
         } else if (teamFilter === 'ROLE_EF') {
           if (d.seasonRole !== 'Ersatzfahrer') return false;
         } else if (teamFilter === 'FREE_AGENT') {
-          if (d.status !== 'Free Agent') return false;
+          if (d.status !== 'Free Agent' || isNonDrivingPrincipal) return false;
         } else if (teamFilter === 'NOT_AVAILABLE') {
           if (d.status !== 'Nicht verfügbar' && d.seasonRole !== 'Nicht verfügbar' && !d.archived) {
             return false;
           }
-        } else if (teamFilter !== 'all' && d.teamId !== teamFilter) {
+        } else if (teamFilter !== 'all' && d.teamId !== teamFilter && displayTeam?.id !== teamFilter) {
           return false;
         }
         if (queryText.trim()) {
           const q = queryText.toLowerCase();
-          const tm = teams.find((t) => t.id === d.teamId);
           return (
             d.name.toLowerCase().includes(q) ||
             String(d.number).includes(q) ||
             d.status.toLowerCase().includes(q) ||
-            (tm?.name.toLowerCase().includes(q) ?? false)
+            (displayTeam?.name.toLowerCase().includes(q) ?? false) ||
+            (isNonDrivingPrincipal && 'teamchef'.includes(q))
           );
         }
         return true;
@@ -257,10 +259,12 @@ export const DriversView: React.FC = () => {
               >
                 <optgroup label={`Aktuelle Fahrer (${filteredActive.length})`}>
                   {filteredActive.map((d) => {
-                    const tm = teams.find((t) => t.id === d.teamId);
+                    const { team: tm, isNonDrivingPrincipal } = getDriverDisplayTeam(d, teams);
                     return (
                       <option key={d.id} value={d.id}>
-                        #{d.number} · {d.name} · {tm?.shortName ?? 'FA'} · {d.seasonRole ?? d.status}
+                        #{d.number} · {d.name} ·{' '}
+                        {tm ? (isNonDrivingPrincipal ? `${tm.shortName} (TC)` : tm.shortName) : 'FA'} ·{' '}
+                        {isNonDrivingPrincipal ? 'Teamchef' : d.seasonRole ?? d.status}
                       </option>
                     );
                   })}
@@ -329,7 +333,7 @@ export const DriversView: React.FC = () => {
       {/* Optional Full Roster Grid */}
       {viewMode === 'grid' && (() => {
         const renderDriverCard = (drv: Driver, muted = false) => {
-          const team = teams.find((t) => t.id === drv.teamId);
+          const { team, isNonDrivingPrincipal } = getDriverDisplayTeam(drv, teams);
           const stats = computeDriverStats(drv, races, penalties);
           const career = computeDriverCareerPhase(drv, seasons, races, drivers, teams, licenses, penalties);
           const dna = computeDriverDna(drv, seasons, races, drivers, teams, licenses, penalties, activeSeason.id);
@@ -380,7 +384,11 @@ export const DriversView: React.FC = () => {
                     <div className="flex items-center gap-2 text-xs text-slate-400 mt-0.5 truncate">
                       <TeamColorBar color={team?.color ?? '#64748B'} className="w-1 h-3 rounded-full" />
                       <span className="truncate">
-                        {team?.name ?? drv.status}
+                        {team
+                          ? isNonDrivingPrincipal
+                            ? `${team.name} · Teamchef`
+                            : team.name
+                          : drv.status}
                         {drv.seasonRole && drv.seasonRole !== 'Nicht verfügbar' && !team
                           ? ` · ${drv.seasonRole}`
                           : ''}
@@ -409,7 +417,12 @@ export const DriversView: React.FC = () => {
               </div>
 
               <div className="rounded-lg bg-[#070B0F] border border-white/[0.06] px-3 py-1.5">
-                <DriverCarVisual team={team} status={drv.status} variant="card" />
+                <DriverCarVisual
+                  team={team}
+                  status={drv.status}
+                  forceShowCar={isNonDrivingPrincipal}
+                  variant="card"
+                />
               </div>
 
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 truncate">

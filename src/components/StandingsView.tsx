@@ -4,6 +4,7 @@ import { useLeague } from '../context/LeagueContext';
 import {
   formatCurrency,
   getConstructorStandings,
+  getDriverDisplayTeam,
   getDriverStandings,
 } from '../lib/calculations';
 import {
@@ -148,20 +149,32 @@ export const DriverStandingsView: React.FC = () => {
                             </div>
                           </td>
                           <td className="px-4 py-2 whitespace-nowrap text-center">
-                            <div
-                              className="inline-flex items-center justify-center gap-1.5"
-                              title={
-                                row.driver.status === 'Nicht verfügbar'
-                                  ? 'Nicht verfügbar'
-                                  : row.team?.name ?? 'Free Agent'
-                              }
-                            >
-                              <DriverCarVisual
-                                team={row.team}
-                                status={row.driver.status}
-                                variant="table"
-                              />
-                            </div>
+                            {(() => {
+                              const resolved = getDriverDisplayTeam(row.driver, teams);
+                              const displayTeam = row.team ?? resolved.team;
+                              const forceCar = !row.team && resolved.isNonDrivingPrincipal;
+                              return (
+                                <div
+                                  className="inline-flex items-center justify-center gap-1.5"
+                                  title={
+                                    displayTeam
+                                      ? forceCar
+                                        ? `${displayTeam.name} (Teamchef)`
+                                        : displayTeam.name
+                                      : row.driver.status === 'Nicht verfügbar'
+                                        ? 'Nicht verfügbar'
+                                        : 'Free Agent'
+                                  }
+                                >
+                                  <DriverCarVisual
+                                    team={displayTeam}
+                                    status={row.driver.status}
+                                    forceShowCar={forceCar}
+                                    variant="table"
+                                  />
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="px-4 py-3 text-right font-mono text-slate-400">{row.races}</td>
                           <td className="px-4 py-3 text-right font-mono text-slate-200">{row.wins}</td>

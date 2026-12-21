@@ -538,6 +538,77 @@ export function canAssignDriverToTeam(
   );
 }
 
+/**
+ * Findet das Team, für das ein Fahrer als Teamchef (TC) eingetragen ist —
+ * auch wenn er selbst nicht als aktiver Teamfahrer im Cockpit sitzt.
+ */
+export function getDriverPrincipalTeam(driver: Driver, teams: Team[]): Team | undefined {
+  if (driver.principalTeamId) {
+    const explicit = teams.find((t) => t.id === driver.principalTeamId);
+    if (explicit) return explicit;
+  }
+
+  if (driver.ownerUid) {
+    const byUid = teams.find(
+      (t) => Boolean(t.principalUid) && t.principalUid === driver.ownerUid
+    );
+    if (byUid) return byUid;
+  }
+
+  const normName = driver.name.trim().toLowerCase();
+  if (normName) {
+    const byName = teams.find(
+      (t) => Boolean(t.principal) && t.principal!.trim().toLowerCase() === normName
+    );
+    if (byName) return byName;
+  }
+
+  if (driver.contract?.isTeamPrincipal && driver.contract.teamId) {
+    const byContract = teams.find((t) => t.id === driver.contract!.teamId);
+    if (byContract) return byContract;
+  }
+
+  return undefined;
+}
+
+/**
+ * Liefert das anzuzeigende Team für Fahrzeug-Symbol & Profil-Farben:
+ * Primär das aktive Renn-Team (`driver.teamId`), oder falls der Fahrer
+ * selbst nicht im Cockpit sitzt, aber Teamchef (TC) ist, sein Teamchef-Team.
+ */
+export function getDriverDisplayTeam(
+  driver: Driver,
+  teams: Team[]
+): { team?: Team; isNonDrivingPrincipal: boolean; isPrincipal: boolean } {
+  const raceTeam =
+    driver.status === 'Teamfahrer' && driver.teamId
+      ? teams.find((t) => t.id === driver.teamId)
+      : undefined;
+  const principalTeam = getDriverPrincipalTeam(driver, teams);
+
+  if (raceTeam) {
+    return {
+      team: raceTeam,
+      isNonDrivingPrincipal: false,
+      isPrincipal: Boolean(principalTeam && principalTeam.id === raceTeam.id),
+    };
+  }
+
+  if (principalTeam) {
+    return {
+      team: principalTeam,
+      isNonDrivingPrincipal: true,
+      isPrincipal: true,
+    };
+  }
+
+  return {
+    team: undefined,
+    isNonDrivingPrincipal: false,
+    isPrincipal: false,
+  };
+}
+
 export function computeDiv2AdjustedMarketValues(drivers: Driver[]): Driver[] {
   const div1 = drivers.filter((d) => d.division === 1 && !d.archived);
   const div2 = drivers.filter((d) => d.division === 2);

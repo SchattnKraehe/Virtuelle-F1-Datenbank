@@ -28,6 +28,7 @@ import {
   countryCodeToFlag,
   formatCurrency,
   formatDateDE,
+  getDriverDisplayTeam,
   getTeamDivisionDrivers,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
   resolvePublicUrl,
@@ -92,6 +93,9 @@ export const DriverProfileView: React.FC<{
     canEditDriver,
     isAdminMode,
     upsertDriver,
+    saveDriverContract,
+    terminateDriverContract,
+    executeReleaseClause,
     deleteDriver,
     addTransaction,
     hasPaidLicenseForSeason,
@@ -123,9 +127,16 @@ export const DriverProfileView: React.FC<{
   const [txDesc, setTxDesc] = useState('');
   const [txDate, setTxDate] = useState('2026-12-18');
 
-  const team = teams.find((t) => t.id === driver.teamId);
+  const {
+    team: displayTeam,
+    isNonDrivingPrincipal,
+    isPrincipal,
+  } = getDriverDisplayTeam(driver, teams);
+  const team = displayTeam;
   const teamColor =
-    driver.status === 'Nicht verfügbar' ? '#EF4444' : team?.color ?? '#06B6D4';
+    driver.status === 'Nicht verfügbar' && !isNonDrivingPrincipal
+      ? '#EF4444'
+      : displayTeam?.color ?? '#06B6D4';
 
   const [statsScope, setStatsScope] = useState<'career' | 'season'>('career');
   const scopedSeasonId = statsScope === 'season' ? activeSeason.id : undefined;
@@ -397,10 +408,20 @@ export const DriverProfileView: React.FC<{
               <span>{driver.countryName}</span>
               <span aria-hidden="true">·</span>
               <span className="text-slate-200">
-                {driver.status === 'Nicht verfügbar'
-                  ? 'Nicht verfügbar'
-                  : team?.name ?? 'Free Agent'}
+                {displayTeam
+                  ? isNonDrivingPrincipal
+                    ? `${displayTeam.name} · Teamchef`
+                    : displayTeam.name
+                  : driver.status === 'Nicht verfügbar'
+                    ? 'Nicht verfügbar'
+                    : 'Free Agent'}
               </span>
+              {isPrincipal && !isNonDrivingPrincipal && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#FDE047] font-medium">Teamchef (TC)</span>
+                </>
+              )}
               {hasMultipleDivisions && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -410,7 +431,7 @@ export const DriverProfileView: React.FC<{
                 </>
               )}
               <span aria-hidden="true">·</span>
-              <span>{driver.status}</span>
+              <span>{isNonDrivingPrincipal ? 'Teamchef (fährt nicht)' : driver.status}</span>
               {driver.seasonRole && driver.seasonRole !== 'Nicht verfügbar' && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -508,7 +529,12 @@ export const DriverProfileView: React.FC<{
         >
           {/* Team Car Render or Free Agent / Nicht verfügbar Wordmark */}
           <div className="absolute inset-0 flex items-center justify-center z-[1] pointer-events-none select-none px-4 sm:px-10">
-            <DriverCarVisual team={team} status={driver.status} variant="banner" />
+            <DriverCarVisual
+              team={displayTeam}
+              status={driver.status}
+              forceShowCar={isNonDrivingPrincipal}
+              variant="banner"
+            />
           </div>
           <div
             className="absolute inset-0 bg-gradient-to-t from-[#06090C]/90 via-transparent to-[#06090C]/35 pointer-events-none z-[2]"
@@ -568,13 +594,20 @@ export const DriverProfileView: React.FC<{
               <div className="text-[10px] font-medium tracking-[0.18em] text-slate-300 uppercase mb-1">
                 Fahrerkarte · Aktiv
               </div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 flex-wrap">
                 <TeamColorBar color={teamColor} className="w-1 h-6 rounded-full" />
                 <span className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
-                  {driver.status === 'Nicht verfügbar'
-                    ? 'Nicht verfügbar'
-                    : team?.name ?? 'Free Agent'}
+                  {displayTeam
+                    ? displayTeam.name
+                    : driver.status === 'Nicht verfügbar'
+                      ? 'Nicht verfügbar'
+                      : 'Free Agent'}
                 </span>
+                {isNonDrivingPrincipal && (
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.1em] px-2 py-0.5 rounded bg-[#EAB308]/20 border border-[#EAB308]/45 text-[#FDE047]">
+                    Teamchef
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1056,15 +1089,27 @@ export const DriverProfileView: React.FC<{
         open={contractOpen}
         onClose={() => setContractOpen(false)}
         driver={driver}
-        team={team}
+        drivers={drivers}
+        team={displayTeam}
         teams={teams}
         driverLicense={driverLicense}
         activeLoan={activeLoan}
+        activeSeasonId={activeSeason.id}
+        activeSeasonName={activeSeason.name}
         isAdminMode={isAdminMode}
         onSaveContract={async (contract: DriverContract) => {
-          await upsertDriver({
-            ...driver,
-            contract,
+          await saveDriverContract(driver.id, contract);
+        }}
+        onTerminateContract={async (params) => {
+          await terminateDriverContract({
+            driverId: driver.id,
+            ...params,
+          });
+        }}
+        onExecuteReleaseClause={async (params) => {
+          await executeReleaseClause({
+            driverId: driver.id,
+            ...params,
           });
         }}
       />
@@ -1338,6 +1383,29 @@ export const DriverProfileView: React.FC<{
                     className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white font-mono"
                   />
                 </div>
+              </div>
+
+              <div className="rounded-lg bg-[#060A0E] border border-white/[0.08] p-3.5">
+                <label className="block text-xs text-slate-300 font-medium mb-1">
+                  Teamchef von (optional · Fahrzeug-Symbol ohne Cockpit-Platz)
+                </label>
+                <select
+                  value={draft.principalTeamId ?? ''}
+                  onChange={(e) =>
+                    setDraft({ ...draft, principalTeamId: e.target.value || undefined })
+                  }
+                  className="w-full sm:max-w-sm px-3 py-2 text-sm rounded-lg bg-[#0D1318] border border-white/10 text-white"
+                >
+                  <option value="">Automatisch (über Team-Eintrag) / Kein Teamchef</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} (Teamchef)
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Zeigt das Fahrzeug des Rennstalls im Fahrer-Bereich statt „Free Agent“, auch wenn der Teamchef selbst nicht mitfährt.
+                </p>
               </div>
 
               {Boolean(activeSeason.licenseSettled) &&

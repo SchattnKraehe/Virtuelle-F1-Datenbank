@@ -37,6 +37,7 @@ import {
   INITIAL_TEAMS,
 } from '../lib/seedData';
 import { applyS03RosterMigration } from '../lib/s03RosterMigration';
+import { getSponsorById } from '../lib/sponsors';
 import {
   calculateRacePerformance,
   computeDiv2AdjustedMarketValues,
@@ -50,6 +51,7 @@ import {
 } from '../lib/calculations';
 import {
   Driver,
+  DriverContract,
   DriverLoan,
   DriverSeasonRole,
   FinanceTransaction,
@@ -381,6 +383,21 @@ interface LeagueContextValue {
   deleteSeason: (seasonId: string) => Promise<void>;
   upsertTeam: (team: Team) => Promise<void>;
   upsertDriver: (driver: Driver) => Promise<void>;
+  saveDriverContract: (driverId: string, contract: DriverContract) => Promise<void>;
+  terminateDriverContract: (params: {
+    driverId: string;
+    nextRole: 'Ersatzfahrer' | 'Nicht verfügbar';
+    paySeverance?: boolean;
+    severanceAmount?: number;
+  }) => Promise<void>;
+  executeReleaseClause: (params: {
+    driverId: string;
+    direction: 'team_to_team' | 'driver_to_team' | 'team_to_driver';
+    amount: number;
+    buyerTeamId?: string;
+    moveToBuyerTeam?: boolean;
+    nextRole?: 'Ersatzfahrer' | 'Nicht verfügbar';
+  }) => Promise<void>;
   deleteDriver: (driverId: string) => Promise<boolean>;
   saveRace: (draft: RaceDraftInput) => Promise<void>;
   createCalendarRaces: (params: {
@@ -1258,6 +1275,493 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pushToast(`Profil „${updated.name}“ aktualisiert`, 'cyan');
     },
     [drivers, teams, isCloudAdmin, cloudConnected, user, persistAdminDoc, pushToast]
+  );
+
+  const saveDriverContract = useCallback(
+    async (driverId: string, contract: DriverContract) => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen Verträge speichern.', 'red');
+        return;
+      }
+      const driver = drivers.find((d) => d.id === driverId);
+      if (!driver) return;
+
+      const team = teams.find((t) => t.id === contract.teamId);
+      const sponsor = getSponsorById(contract.sponsorId);
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+
+      const cleanKey = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 22);
+      const seasonKey = cleanKey(activeSeason.id);
+      const driverKey = cleanKey(driver.id);
+
+      const txDriverSalaryId = `tx-csal-${seasonKey}-${driverKey}`;
+      const txTeamSalaryId = `tx-ctsal-${seasonKey}-${driverKey}`;
+      const txDriverSponsorId = `tx-cspon-${seasonKey}-${driverKey}`;
+
+      const existingDriverSalTx = finances.find((f) => f.id === txDriverSalaryId);
+      const existingTeamSalTx = finances.find((f) => f.id === txTeamSalaryId);
+      const existingSponsorTx = finances.find((f) => f.id === txDriverSponsorId);
+
+      const prevContract = driver.contract;
+      const wasPaidThisSeason = prevContract?.payoutSeasonId === activeSeason.id;
+
+      const prevSalary =
+        existingDriverSalTx?.amount ??
+        (wasPaidThisSeason ? (prevContract?.paidSalaryAmount ?? 0) : 0);
+      const prevSponsor =
+        existingSponsorTx?.amount ??
+        (wasPaidThisSeason ? (prevContract?.paidSponsorAmount ?? 0) : 0);
+      const prevTeamId =
+        existingTeamSalTx?.teamId ??
+        (wasPaidThisSeason ? prevContract?.paidTeamId : undefined);
+
+      const newSalary = Math.max(0, Math.round(contract.salary || 0));
+      const newSponsor = Math.max(0, Math.round(sponsor?.instantPayment || 0));
+      const salaryDelta = newSalary - prevSalary;
+      const sponsorDelta = newSponsor - prevSponsor;
+      const driverBalanceDelta = salaryDelta + sponsorDelta;
+
+      const txsToUpsert: FinanceTransaction[] = [];
+
+      if (newSalary > 0) {
+        txsToUpsert.push({
+          id: txDriverSalaryId,
+          driverId: driver.id,
+          seasonId: activeSeason.id,
+          teamId: contract.teamId,
+          entityType: 'driver',
+          category: 'Gehalt',
+          amount: newSalary,
+          description: `Vertragsgehalt (${team?.shortName ?? contract.teamId}, ${activeSeason.code})`.slice(0, 160),
+          date: existingDriverSalTx?.date ?? today,
+          createdAt: existingDriverSalTx?.createdAt ?? now,
+        });
+
+        if (team) {
+          txsToUpsert.push({
+            id: txTeamSalaryId,
+            driverId: `team-${team.id}`,
+            seasonId: activeSeason.id,
+            teamId: team.id,
+            entityType: 'team',
+            category: 'Gehalt',
+            amount: -newSalary,
+            description: `Fahrergehalt ${driver.name} (${activeSeason.code})`.slice(0, 160),
+            date: existingTeamSalTx?.date ?? today,
+            createdAt: existingTeamSalTx?.createdAt ?? now,
+          });
+        }
+      }
+
+      if (sponsor && newSponsor > 0) {
+        txsToUpsert.push({
+          id: txDriverSponsorId,
+          driverId: driver.id,
+          seasonId: activeSeason.id,
+          teamId: contract.teamId,
+          entityType: 'driver',
+          category: 'Sponsor',
+          amount: newSponsor,
+          description: `Sponsor-Sofortzahlung: ${sponsor.name} (${activeSeason.code})`.slice(0, 160),
+          date: existingSponsorTx?.date ?? today,
+          createdAt: existingSponsorTx?.createdAt ?? now,
+        });
+      }
+
+      const updatedContract: DriverContract = {
+        ...contract,
+        payoutSeasonId: activeSeason.id,
+        paidSalaryAmount: newSalary,
+        paidSponsorAmount: newSponsor,
+        paidTeamId: contract.teamId,
+        paidAt: now,
+        updatedAt: now,
+      };
+
+      const updatedDriver: Driver = {
+        ...driver,
+        balance: Math.round((driver.balance + driverBalanceDelta) * 100) / 100,
+        principalTeamId: contract.isTeamPrincipal ? contract.teamId : driver.principalTeamId,
+        contract: updatedContract,
+        updatedAt: now,
+      };
+
+      setDrivers((prev) => prev.map((d) => (d.id === updatedDriver.id ? updatedDriver : d)));
+
+      if (txsToUpsert.length > 0) {
+        setFinances((prev) => {
+          const map = new Map(txsToUpsert.map((tx) => [tx.id, tx]));
+          const replaced = prev.map((f) => map.get(f.id) ?? f);
+          const existingIds = new Set(prev.map((f) => f.id));
+          const added = txsToUpsert.filter((tx) => !existingIds.has(tx.id));
+          return [...added, ...replaced];
+        });
+      }
+
+      // Team balance & budget update (handles first payout, salary edits, and team switches)
+      const teamsToPersist: Team[] = [];
+      const teamSwitched = Boolean(prevTeamId && prevTeamId !== contract.teamId && prevSalary > 0);
+
+      if (teamSwitched || (salaryDelta !== 0 && team)) {
+        const nextTeams = teams.map((t) => {
+          if (teamSwitched && t.id === prevTeamId) {
+            const refunded: Team = {
+              ...t,
+              baseBudget: Math.max(0, t.baseBudget + prevSalary),
+              balance: Math.round(((t.balance ?? t.baseBudget) + prevSalary) * 100) / 100,
+              updatedAt: now,
+            };
+            teamsToPersist.push(refunded);
+            return refunded;
+          }
+          if (t.id === contract.teamId) {
+            const deltaForTeam = teamSwitched ? -newSalary : -salaryDelta;
+            if (deltaForTeam === 0) return t;
+            const charged: Team = {
+              ...t,
+              baseBudget: Math.max(0, t.baseBudget + deltaForTeam),
+              balance: Math.round(((t.balance ?? t.baseBudget) + deltaForTeam) * 100) / 100,
+              updatedAt: now,
+            };
+            teamsToPersist.push(charged);
+            return charged;
+          }
+          return t;
+        });
+        setTeams(nextTeams);
+      }
+
+      await persistAdminDoc('drivers', updatedDriver.id, updatedDriver);
+      for (const tx of txsToUpsert) {
+        await persistAdminDoc('finances', tx.id, tx);
+      }
+      for (const tm of teamsToPersist) {
+        await persistAdminDoc('teams', tm.id, tm);
+      }
+
+      if (driverBalanceDelta > 0) {
+        pushToast(
+          `Vertrag gespeichert · +${driverBalanceDelta.toLocaleString('de-DE')} € sofort auf ${driver.name}s Konto gebucht`,
+          'gold'
+        );
+      } else if (driverBalanceDelta < 0) {
+        pushToast(
+          `Vertrag aktualisiert · Kontokorrektur ${driverBalanceDelta.toLocaleString('de-DE')} € verbucht`,
+          'cyan'
+        );
+      } else {
+        pushToast(`Vertrag für „${driver.name}“ gespeichert`, 'cyan');
+      }
+    },
+    [isAdminMode, drivers, teams, finances, activeSeason, persistAdminDoc, pushToast]
+  );
+
+  const terminateDriverContract = useCallback(
+    async (params: {
+      driverId: string;
+      nextRole: 'Ersatzfahrer' | 'Nicht verfügbar';
+      paySeverance?: boolean;
+      severanceAmount?: number;
+    }) => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen Verträge auflösen.', 'red');
+        return;
+      }
+      const driver = drivers.find((d) => d.id === params.driverId);
+      if (!driver) return;
+
+      const oldTeamId = driver.contract?.teamId || driver.teamId || '';
+      const oldTeam = teams.find((t) => t.id === oldTeamId);
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const stamp = Date.now().toString(36);
+      const cleanKey = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 18);
+      const drvKey = cleanKey(driver.id);
+
+      const cleanSeverance =
+        params.paySeverance && params.severanceAmount && params.severanceAmount > 0
+          ? Math.round(params.severanceAmount)
+          : 0;
+
+      const nextStatus: Driver['status'] =
+        params.nextRole === 'Nicht verfügbar' ? 'Nicht verfügbar' : 'Free Agent';
+
+      const { contract: _removedContract, ...driverBase } = driver;
+      const updatedDriver: Driver = {
+        ...driverBase,
+        teamId: '',
+        status: nextStatus,
+        seasonRole: params.nextRole,
+        balance: Math.round((driver.balance + cleanSeverance) * 100) / 100,
+        updatedAt: now,
+      };
+
+      const txs: FinanceTransaction[] = [];
+      let updatedOldTeam: Team | undefined;
+
+      if (cleanSeverance > 0) {
+        txs.push({
+          id: `tx-term-d-${stamp}-${drvKey}`.slice(0, 64),
+          driverId: driver.id,
+          seasonId: activeSeason.id,
+          teamId: oldTeam?.id,
+          entityType: 'driver',
+          category: 'Gebühr',
+          amount: cleanSeverance,
+          description: `Vertragsauflösung · Abfindung von ${oldTeam?.shortName ?? 'Team'} (${activeSeason.code})`.slice(0, 160),
+          date: today,
+          createdAt: now,
+        });
+
+        if (oldTeam) {
+          txs.push({
+            id: `tx-term-t-${stamp}-${drvKey}`.slice(0, 64),
+            driverId: `team-${oldTeam.id}`,
+            seasonId: activeSeason.id,
+            teamId: oldTeam.id,
+            entityType: 'team',
+            category: 'Gebühr',
+            amount: -cleanSeverance,
+            description: `Vertragsauflösung · Abfindung an ${driver.name} (${activeSeason.code})`.slice(0, 160),
+            date: today,
+            createdAt: now,
+          });
+          updatedOldTeam = {
+            ...oldTeam,
+            baseBudget: Math.max(0, oldTeam.baseBudget - cleanSeverance),
+            balance: Math.round(((oldTeam.balance ?? oldTeam.baseBudget) - cleanSeverance) * 100) / 100,
+            updatedAt: now,
+          };
+        }
+      }
+
+      setDrivers((prev) => prev.map((d) => (d.id === updatedDriver.id ? updatedDriver : d)));
+      if (txs.length > 0) {
+        setFinances((prev) => [...txs, ...prev]);
+      }
+      if (updatedOldTeam) {
+        const tm = updatedOldTeam;
+        setTeams((prev) => prev.map((t) => (t.id === tm.id ? tm : t)));
+      }
+
+      await persistAdminDoc('drivers', updatedDriver.id, updatedDriver);
+      for (const tx of txs) {
+        await persistAdminDoc('finances', tx.id, tx);
+      }
+      if (updatedOldTeam) {
+        await persistAdminDoc('teams', updatedOldTeam.id, updatedOldTeam);
+      }
+
+      pushToast(
+        cleanSeverance > 0
+          ? `Vertrag von „${driver.name}“ aufgelöst (${params.nextRole}) · Abfindung ${cleanSeverance.toLocaleString('de-DE')} € verbucht`
+          : `Vertrag von „${driver.name}“ aufgelöst · Status: ${params.nextRole}`,
+        'cyan'
+      );
+    },
+    [isAdminMode, drivers, teams, activeSeason, persistAdminDoc, pushToast]
+  );
+
+  const executeReleaseClause = useCallback(
+    async (params: {
+      driverId: string;
+      direction: 'team_to_team' | 'driver_to_team' | 'team_to_driver';
+      amount: number;
+      buyerTeamId?: string;
+      moveToBuyerTeam?: boolean;
+      nextRole?: 'Ersatzfahrer' | 'Nicht verfügbar';
+    }) => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen eine Ausstiegsklausel ausführen.', 'red');
+        return;
+      }
+      const driver = drivers.find((d) => d.id === params.driverId);
+      if (!driver) return;
+
+      const oldTeamId = driver.contract?.teamId || driver.teamId || '';
+      const oldTeam = teams.find((t) => t.id === oldTeamId);
+      const buyerTeam =
+        params.direction === 'team_to_team' && params.buyerTeamId
+          ? teams.find((t) => t.id === params.buyerTeamId)
+          : undefined;
+
+      if (params.direction === 'team_to_team' && (!buyerTeam || buyerTeam.id === oldTeam?.id)) {
+        pushToast('Bitte ein anderes zahlendes Team auswählen.', 'red');
+        return;
+      }
+
+      const cleanAmount = Math.max(0, Math.round(params.amount || 0));
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const stamp = Date.now().toString(36);
+      const cleanKey = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 18);
+      const drvKey = cleanKey(driver.id);
+
+      let driverBalanceDelta = 0;
+      const teamDeltas = new Map<string, number>();
+      const txs: FinanceTransaction[] = [];
+
+      if (cleanAmount > 0) {
+        if (params.direction === 'team_to_team' && buyerTeam) {
+          teamDeltas.set(buyerTeam.id, (teamDeltas.get(buyerTeam.id) ?? 0) - cleanAmount);
+          txs.push({
+            id: `tx-cl-b-${stamp}-${drvKey}`.slice(0, 64),
+            driverId: `team-${buyerTeam.id}`,
+            seasonId: activeSeason.id,
+            teamId: buyerTeam.id,
+            counterpartyTeamId: oldTeam?.id,
+            entityType: 'team',
+            category: 'Gebühr',
+            amount: -cleanAmount,
+            description: `Ausstiegsklausel ${driver.name} (an ${oldTeam?.shortName ?? 'Team'}, ${activeSeason.code})`.slice(0, 160),
+            date: today,
+            createdAt: now,
+          });
+          if (oldTeam) {
+            teamDeltas.set(oldTeam.id, (teamDeltas.get(oldTeam.id) ?? 0) + cleanAmount);
+            txs.push({
+              id: `tx-cl-s-${stamp}-${drvKey}`.slice(0, 64),
+              driverId: `team-${oldTeam.id}`,
+              seasonId: activeSeason.id,
+              teamId: oldTeam.id,
+              counterpartyTeamId: buyerTeam.id,
+              entityType: 'team',
+              category: 'Gebühr',
+              amount: cleanAmount,
+              description: `Ausstiegsklausel ${driver.name} (von ${buyerTeam.shortName}, ${activeSeason.code})`.slice(0, 160),
+              date: today,
+              createdAt: now,
+            });
+          }
+        } else if (params.direction === 'driver_to_team') {
+          driverBalanceDelta = -cleanAmount;
+          txs.push({
+            id: `tx-cl-d-${stamp}-${drvKey}`.slice(0, 64),
+            driverId: driver.id,
+            seasonId: activeSeason.id,
+            teamId: oldTeam?.id,
+            entityType: 'driver',
+            category: 'Gebühr',
+            amount: -cleanAmount,
+            description: `Ausstiegsklausel bezahlt an ${oldTeam?.shortName ?? 'Team'} (${activeSeason.code})`.slice(0, 160),
+            date: today,
+            createdAt: now,
+          });
+          if (oldTeam) {
+            teamDeltas.set(oldTeam.id, (teamDeltas.get(oldTeam.id) ?? 0) + cleanAmount);
+            txs.push({
+              id: `tx-cl-t-${stamp}-${drvKey}`.slice(0, 64),
+              driverId: `team-${oldTeam.id}`,
+              seasonId: activeSeason.id,
+              teamId: oldTeam.id,
+              entityType: 'team',
+              category: 'Gebühr',
+              amount: cleanAmount,
+              description: `Ausstiegsklausel erhalten von ${driver.name} (${activeSeason.code})`.slice(0, 160),
+              date: today,
+              createdAt: now,
+            });
+          }
+        } else if (params.direction === 'team_to_driver') {
+          driverBalanceDelta = cleanAmount;
+          txs.push({
+            id: `tx-cl-d-${stamp}-${drvKey}`.slice(0, 64),
+            driverId: driver.id,
+            seasonId: activeSeason.id,
+            teamId: oldTeam?.id,
+            entityType: 'driver',
+            category: 'Gebühr',
+            amount: cleanAmount,
+            description: `Ausstiegsklausel erhalten von ${oldTeam?.shortName ?? 'Team'} (${activeSeason.code})`.slice(0, 160),
+            date: today,
+            createdAt: now,
+          });
+          if (oldTeam) {
+            teamDeltas.set(oldTeam.id, (teamDeltas.get(oldTeam.id) ?? 0) - cleanAmount);
+            txs.push({
+              id: `tx-cl-t-${stamp}-${drvKey}`.slice(0, 64),
+              driverId: `team-${oldTeam.id}`,
+              seasonId: activeSeason.id,
+              teamId: oldTeam.id,
+              entityType: 'team',
+              category: 'Gebühr',
+              amount: -cleanAmount,
+              description: `Ausstiegsklausel gezahlt an ${driver.name} (${activeSeason.code})`.slice(0, 160),
+              date: today,
+              createdAt: now,
+            });
+          }
+        }
+      }
+
+      // Check if driver moves straight to buyer team (only if slot is available)
+      const canMoveToBuyer = Boolean(
+        params.direction === 'team_to_team' &&
+          buyerTeam &&
+          params.moveToBuyerTeam &&
+          getTeamDivisionDrivers(drivers, buyerTeam.id, driver.division, driver.id).length <
+            MAX_DRIVERS_PER_TEAM_PER_DIVISION
+      );
+
+      const fallbackRole: 'Ersatzfahrer' | 'Nicht verfügbar' = params.nextRole ?? 'Ersatzfahrer';
+      const { contract: _removedContract, ...driverBase } = driver;
+      const updatedDriver: Driver = {
+        ...driverBase,
+        teamId: canMoveToBuyer && buyerTeam ? buyerTeam.id : '',
+        status: canMoveToBuyer
+          ? 'Teamfahrer'
+          : fallbackRole === 'Nicht verfügbar'
+            ? 'Nicht verfügbar'
+            : 'Free Agent',
+        seasonRole: canMoveToBuyer ? 'Stammfahrer' : fallbackRole,
+        balance: Math.round((driver.balance + driverBalanceDelta) * 100) / 100,
+        updatedAt: now,
+      };
+
+      const updatedTeamsToPersist: Team[] = [];
+      if (teamDeltas.size > 0) {
+        const nextTeams = teams.map((t) => {
+          const delta = teamDeltas.get(t.id);
+          if (!delta) return t;
+          const updated: Team = {
+            ...t,
+            baseBudget: Math.max(0, t.baseBudget + delta),
+            balance: Math.round(((t.balance ?? t.baseBudget) + delta) * 100) / 100,
+            updatedAt: now,
+          };
+          updatedTeamsToPersist.push(updated);
+          return updated;
+        });
+        setTeams(nextTeams);
+      }
+
+      setDrivers((prev) => prev.map((d) => (d.id === updatedDriver.id ? updatedDriver : d)));
+      if (txs.length > 0) {
+        setFinances((prev) => [...txs, ...prev]);
+      }
+
+      await persistAdminDoc('drivers', updatedDriver.id, updatedDriver);
+      for (const tx of txs) {
+        await persistAdminDoc('finances', tx.id, tx);
+      }
+      for (const tm of updatedTeamsToPersist) {
+        await persistAdminDoc('teams', tm.id, tm);
+      }
+
+      const directionLabel =
+        params.direction === 'team_to_team' && buyerTeam
+          ? `${buyerTeam.shortName} → ${oldTeam?.shortName ?? 'Team'}`
+          : params.direction === 'driver_to_team'
+            ? `${driver.name} → ${oldTeam?.shortName ?? 'Team'}`
+            : `${oldTeam?.shortName ?? 'Team'} → ${driver.name}`;
+
+      pushToast(
+        `Ausstiegsklausel gezogen (${directionLabel}) · ${cleanAmount.toLocaleString('de-DE')} € verbucht`,
+        'gold'
+      );
+    },
+    [isAdminMode, drivers, teams, activeSeason, persistAdminDoc, pushToast]
   );
 
   const deleteDriver = useCallback(
@@ -3222,6 +3726,9 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteSeason,
         upsertTeam,
         upsertDriver,
+        saveDriverContract,
+        terminateDriverContract,
+        executeReleaseClause,
         deleteDriver,
         saveRace,
         createCalendarRaces,

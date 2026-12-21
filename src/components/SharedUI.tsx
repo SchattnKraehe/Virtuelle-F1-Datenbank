@@ -81,13 +81,15 @@ export const DriverCarVisual: React.FC<{
   team?: { name: string; color?: string; carImageUrl?: string; carSideImageUrl?: string };
   status?: 'Teamfahrer' | 'Free Agent' | 'Nicht verfügbar';
   variant?: 'banner' | 'card' | 'table';
-}> = ({ team, status, variant = 'table' }) => {
-  const isNotAvailable = status === 'Nicht verfügbar';
+  forceShowCar?: boolean;
+}> = ({ team, status, variant = 'table', forceShowCar = false }) => {
   const activeImgUrl =
     variant === 'table'
       ? team?.carSideImageUrl || team?.carImageUrl
       : team?.carImageUrl || team?.carSideImageUrl;
-  const isFreeAgent = !team || status === 'Free Agent' || !activeImgUrl;
+  const showForcedCar = Boolean(forceShowCar && team && activeImgUrl);
+  const isNotAvailable = status === 'Nicht verfügbar' && !showForcedCar;
+  const isFreeAgent = !showForcedCar && (!team || status === 'Free Agent' || !activeImgUrl);
 
   if (isNotAvailable) {
     if (variant === 'banner') {
@@ -152,6 +154,8 @@ export const DriverCarVisual: React.FC<{
       </div>
     );
   }
+
+  if (!team || !activeImgUrl) return null;
 
   const resolvedImgUrl = resolvePublicUrl(activeImgUrl);
 
