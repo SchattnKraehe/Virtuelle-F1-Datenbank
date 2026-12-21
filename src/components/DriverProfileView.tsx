@@ -28,9 +28,11 @@ import {
   countryCodeToFlag,
   formatCurrency,
   formatDateDE,
+  getCountryNameByCode,
   getDriverDisplayTeam,
   getTeamDivisionDrivers,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
+  NATIONALITY_OPTIONS,
   resolvePublicUrl,
 } from '../lib/calculations';
 import {
@@ -1122,8 +1124,8 @@ export const DriverProfileView: React.FC<{
         title="Fahrerprofil bearbeiten"
         subtitle={
           isAdminMode
-            ? 'Admin-Modus: Alle Attribute, Helm, Profilbild, Team & Ratings bearbeitbar'
-            : 'Fahrer-Modus: Name, Nummer, Helm-Design & eigenes Profilbild anpassen'
+            ? 'Admin-Modus: Alle Attribute, Nationalität, Helm, Profilbild, Team & Ratings bearbeitbar'
+            : 'Fahrer-Modus: Name, Nummer, Nationalität, Helm-Design & eigenes Profilbild anpassen'
         }
       >
         <form onSubmit={handleSaveProfile} className="space-y-5">
@@ -1147,6 +1149,43 @@ export const DriverProfileView: React.FC<{
               />
             </div>
             <div>
+              <label className="block text-xs text-slate-400 mb-1">Nationalität</label>
+              <div className="flex items-center gap-2">
+                <div className="w-10 h-9 rounded-lg bg-[#060A0E] border border-white/10 flex items-center justify-center shrink-0">
+                  <CountryFlag
+                    code={draft.countryCode}
+                    alt={draft.countryName}
+                    className="w-6 h-4"
+                  />
+                </div>
+                <select
+                  value={(draft.countryCode || 'DE').toUpperCase() === 'UK' ? 'GB' : (draft.countryCode || 'DE').toUpperCase()}
+                  onChange={(e) => {
+                    const code = e.target.value;
+                    setDraft({
+                      ...draft,
+                      countryCode: code,
+                      countryName: getCountryNameByCode(code, draft.countryName),
+                    });
+                  }}
+                  className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white focus:outline-none focus:border-[#06B6D4]"
+                >
+                  {!NATIONALITY_OPTIONS.some(
+                    (opt) => opt.code === ((draft.countryCode || 'DE').toUpperCase() === 'UK' ? 'GB' : (draft.countryCode || 'DE').toUpperCase())
+                  ) && draft.countryCode && (
+                    <option value={draft.countryCode.toUpperCase()}>
+                      {draft.countryName || draft.countryCode.toUpperCase()} ({draft.countryCode.toUpperCase()})
+                    </option>
+                  )}
+                  {NATIONALITY_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.name} ({opt.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
               <label className="block text-xs text-slate-400 mb-1">Stärke</label>
               <input
                 value={draft.strength}
@@ -1155,7 +1194,7 @@ export const DriverProfileView: React.FC<{
               />
             </div>
             {isAdminMode && (
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs text-slate-400 mb-1">Fahrer-DNA</label>
                 <select
                   value={draft.dnaManual ?? ''}

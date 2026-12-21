@@ -51,8 +51,9 @@ export const CountryFlag: React.FC<{
   alt?: string;
   className?: string;
 }> = ({ code, alt, className = 'w-6 h-4' }) => {
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = getCountryFlagUrl(code);
+  const failed = Boolean(src && failedSrc === src);
 
   if (!src || failed) {
     return (
@@ -71,7 +72,7 @@ export const CountryFlag: React.FC<{
       src={src}
       alt={alt || code || 'Flagge'}
       title={alt || code || ''}
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className={`${className} inline-block object-contain shrink-0 select-none pointer-events-none drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]`}
     />
   );

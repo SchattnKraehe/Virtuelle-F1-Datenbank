@@ -4,10 +4,12 @@ import { useLeague } from '../context/LeagueContext';
 import {
   computeDriverStats,
   formatMarketValue,
+  getCountryNameByCode,
   getDriverDisplayTeam,
   getTeamDivisionDrivers,
   isDriverActiveInSeason,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
+  NATIONALITY_OPTIONS,
 } from '../lib/calculations';
 import { computeDriverCareerPhase, computeDriverDna } from '../lib/driverProfileMeta';
 import { HELMET_PRESETS } from '../lib/seedData';
@@ -125,12 +127,7 @@ export const DriversView: React.FC = () => {
       name: newName.trim() || `Fahrer #${newNumber}`,
       number: Number(newNumber) || 99,
       countryCode: newCountry.toUpperCase().slice(0, 2) || 'DE',
-      countryName:
-        newCountry.toUpperCase() === 'AT'
-          ? 'Österreich'
-          : newCountry.toUpperCase() === 'CH'
-            ? 'Schweiz'
-            : 'Deutschland',
+      countryName: getCountryNameByCode(newCountry, 'Deutschland'),
       status: assignedTeamId ? 'Teamfahrer' : 'Free Agent',
       teamId: assignedTeamId,
       division: targetDiv,
@@ -530,13 +527,27 @@ export const DriversView: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Land (ISO)</label>
-              <input
-                maxLength={2}
-                value={newCountry}
-                onChange={(e) => setNewCountry(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white uppercase font-mono"
-              />
+              <label className="block text-xs text-slate-400 mb-1">Nationalität</label>
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-lg bg-[#060A0E] border border-white/10 flex items-center justify-center shrink-0">
+                  <CountryFlag
+                    code={newCountry}
+                    alt={getCountryNameByCode(newCountry)}
+                    className="w-5 h-3.5"
+                  />
+                </div>
+                <select
+                  value={newCountry.toUpperCase()}
+                  onChange={(e) => setNewCountry(e.target.value)}
+                  className="flex-1 min-w-0 px-2.5 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white"
+                >
+                  {NATIONALITY_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.name} ({opt.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">

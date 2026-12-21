@@ -479,7 +479,98 @@ export const COUNTRY_FLAG_IMAGES: Record<string, string> = {
   FR: '/assets/aistudio/image_863be13d.png',
   BR: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%23009C3B'/%3E%3Cpolygon points='30,5 54,20 30,35 6,20' fill='%23FFDF00'/%3E%3Ccircle cx='30' cy='20' r='9' fill='%23002776'/%3E%3Cpath d='M21.4 18.2 C26.5 16.4 33.8 17.6 38.7 21.4' fill='none' stroke='%23FFFFFF' stroke-width='2.1'/%3E%3C/svg%3E",
   PA: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='30' height='20' fill='%23FFFFFF'/%3E%3Crect x='30' width='30' height='20' fill='%23DA121A'/%3E%3Crect y='20' width='30' height='20' fill='%23072357'/%3E%3Crect x='30' y='20' width='30' height='20' fill='%23FFFFFF'/%3E%3Cpolygon points='15,5 16.5,9.2 21,9.2 17.3,11.8 18.7,16 15,13.4 11.3,16 12.7,11.8 9,9.2 13.5,9.2' fill='%23072357'/%3E%3Cpolygon points='45,25 46.5,29.2 51,29.2 47.3,31.8 48.7,36 45,33.4 41.3,36 42.7,31.8 39,29.2 43.5,29.2' fill='%23DA121A'/%3E%3C/svg%3E",
+  TR: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%23E30A17'/%3E%3Ccircle cx='24' cy='20' r='10' fill='%23FFFFFF'/%3E%3Ccircle cx='26.8' cy='20' r='8' fill='%23E30A17'/%3E%3Cpolygon points='35,20 38.2,21.1 38.2,24.4 40.2,21.7 43.3,22.7 41.4,20 43.3,17.3 40.2,18.3 38.2,15.6 38.2,18.9' fill='%23FFFFFF'/%3E%3C/svg%3E",
+  FI: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%23FFFFFF'/%3E%3Crect x='16' width='10' height='40' fill='%23003580'/%3E%3Crect y='15' width='60' height='10' fill='%23003580'/%3E%3C/svg%3E",
+  IE: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='20' height='40' fill='%23169B62'/%3E%3Crect x='20' width='20' height='40' fill='%23FFFFFF'/%3E%3Crect x='40' width='20' height='40' fill='%23FF883E'/%3E%3C/svg%3E",
+  LU: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%23ED2939'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%23FFFFFF'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%2300A1DE'/%3E%3C/svg%3E",
+  MC: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='20' fill='%23CE1126'/%3E%3Crect y='20' width='60' height='20' fill='%23FFFFFF'/%3E%3C/svg%3E",
+  UA: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='20' fill='%230057B7'/%3E%3Crect y='20' width='60' height='20' fill='%23FFD700'/%3E%3C/svg%3E",
+  HU: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%23CD2A3E'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%23FFFFFF'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%23436F4D'/%3E%3C/svg%3E",
+  RO: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='20' height='40' fill='%23002B7F'/%3E%3Crect x='20' width='20' height='40' fill='%23FCD116'/%3E%3Crect x='40' width='20' height='40' fill='%23CE1126'/%3E%3C/svg%3E",
+  BG: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%23FFFFFF'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%2300966E'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%23D62612'/%3E%3C/svg%3E",
+  CZ: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='20' fill='%23FFFFFF'/%3E%3Crect y='20' width='60' height='20' fill='%23D7141A'/%3E%3Cpolygon points='0,0 28,20 0,40' fill='%2311457E'/%3E%3C/svg%3E",
+  SK: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%23FFFFFF'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%230B4EA2'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%23EE1C25'/%3E%3C/svg%3E",
+  SI: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%23FFFFFF'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%23005DA4'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%23ED1C24'/%3E%3C/svg%3E",
+  HR: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%23FF0000'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%23FFFFFF'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%23171796'/%3E%3Crect x='25' y='14' width='10' height='12' rx='2' fill='%23FF0000'/%3E%3C/svg%3E",
+  RS: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%23C6363C'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%230C4076'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%23FFFFFF'/%3E%3C/svg%3E",
+  BA: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%23002395'/%3E%3Cpolygon points='14,0 44,0 44,40' fill='%23FECB00'/%3E%3C/svg%3E",
+  PT: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='24' height='40' fill='%23006600'/%3E%3Crect x='24' width='36' height='40' fill='%23FF0000'/%3E%3Ccircle cx='24' cy='20' r='7' fill='%23FFCC00'/%3E%3C/svg%3E",
+  GR: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%230D5EAF'/%3E%3Crect y='4.4' width='60' height='4.4' fill='%23FFFFFF'/%3E%3Crect y='13.3' width='60' height='4.4' fill='%23FFFFFF'/%3E%3Crect y='22.2' width='60' height='4.4' fill='%23FFFFFF'/%3E%3Crect y='31.1' width='60' height='4.4' fill='%23FFFFFF'/%3E%3Crect width='22' height='22' fill='%230D5EAF'/%3E%3Crect x='9' width='4' height='22' fill='%23FFFFFF'/%3E%3Crect y='9' width='22' height='4' fill='%23FFFFFF'/%3E%3C/svg%3E",
+  CA: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='15' height='40' fill='%23FF0000'/%3E%3Crect x='15' width='30' height='40' fill='%23FFFFFF'/%3E%3Crect x='45' width='15' height='40' fill='%23FF0000'/%3E%3Cpolygon points='30,10 33,18 39,17 35,22 38,26 31,25 31,30 29,30 29,25 22,26 25,22 21,17 27,18' fill='%23FF0000'/%3E%3C/svg%3E",
+  MX: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='20' height='40' fill='%23006847'/%3E%3Crect x='20' width='20' height='40' fill='%23FFFFFF'/%3E%3Crect x='40' width='20' height='40' fill='%23CE1126'/%3E%3Ccircle cx='30' cy='20' r='4.5' fill='%238B5A2B'/%3E%3C/svg%3E",
+  AR: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='13.4' fill='%2374ACDF'/%3E%3Crect y='13.3' width='60' height='13.4' fill='%23FFFFFF'/%3E%3Crect y='26.6' width='60' height='13.4' fill='%2374ACDF'/%3E%3Ccircle cx='30' cy='20' r='4.2' fill='%23F6B40E'/%3E%3C/svg%3E",
+  AU: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%2300008B'/%3E%3Crect width='28' height='20' fill='%23012169'/%3E%3Cpath d='M0,0 L28,20 M28,0 L0,20' stroke='%23FFFFFF' stroke-width='3'/%3E%3Cpath d='M14,0 V20 M0,10 H28' stroke='%23FFFFFF' stroke-width='5'/%3E%3Cpath d='M14,0 V20 M0,10 H28' stroke='%23C8102E' stroke-width='2.6'/%3E%3Ccircle cx='44' cy='12' r='2' fill='%23FFFFFF'/%3E%3Ccircle cx='50' cy='20' r='2' fill='%23FFFFFF'/%3E%3Ccircle cx='42' cy='24' r='1.8' fill='%23FFFFFF'/%3E%3Ccircle cx='45' cy='31' r='2.2' fill='%23FFFFFF'/%3E%3Ccircle cx='14' cy='30' r='3' fill='%23FFFFFF'/%3E%3C/svg%3E",
+  NZ: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%2300247D'/%3E%3Crect width='28' height='20' fill='%23012169'/%3E%3Cpath d='M0,0 L28,20 M28,0 L0,20' stroke='%23FFFFFF' stroke-width='3'/%3E%3Cpath d='M14,0 V20 M0,10 H28' stroke='%23FFFFFF' stroke-width='5'/%3E%3Cpath d='M14,0 V20 M0,10 H28' stroke='%23C8102E' stroke-width='2.6'/%3E%3Ccircle cx='45' cy='10' r='2' fill='%23CC142B' stroke='%23FFFFFF' stroke-width='0.8'/%3E%3Ccircle cx='51' cy='19' r='2' fill='%23CC142B' stroke='%23FFFFFF' stroke-width='0.8'/%3E%3Ccircle cx='40' cy='21' r='1.8' fill='%23CC142B' stroke='%23FFFFFF' stroke-width='0.8'/%3E%3Ccircle cx='45' cy='31' r='2.3' fill='%23CC142B' stroke='%23FFFFFF' stroke-width='0.8'/%3E%3C/svg%3E",
+  CN: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%23DE2910'/%3E%3Cpolygon points='11,6 12.6,11 17.8,11 13.6,14 15.2,19 11,16 6.8,19 8.4,14 4.2,11 9.4,11' fill='%23FFDE00'/%3E%3C/svg%3E",
+  KR: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%23FFFFFF'/%3E%3Ccircle cx='30' cy='20' r='9' fill='%23CD2E3A'/%3E%3Cpath d='M21,20 A9,9 0 0,0 39,20 A4.5,4.5 0 0,0 30,20 A4.5,4.5 0 0,1 21,20 Z' fill='%230047A0'/%3E%3C/svg%3E",
+  AE: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='15' height='40' fill='%23FF0000'/%3E%3Crect x='15' width='45' height='13.4' fill='%2300732F'/%3E%3Crect x='15' y='13.3' width='45' height='13.4' fill='%23FFFFFF'/%3E%3Crect x='15' y='26.6' width='45' height='13.4' fill='%23000000'/%3E%3C/svg%3E",
+  SA: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='40' fill='%23006C35'/%3E%3Crect x='14' y='16' width='32' height='4' rx='2' fill='%23FFFFFF'/%3E%3Crect x='18' y='24' width='24' height='2.2' rx='1' fill='%23FFFFFF'/%3E%3C/svg%3E",
+  ZA: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 40'%3E%3Crect width='60' height='20' fill='%23E03C31'/%3E%3Crect y='20' width='60' height='20' fill='%23001489'/%3E%3Cpath d='M0,0 L26,20 L0,40 M26,20 H60' fill='none' stroke='%23FFFFFF' stroke-width='9'/%3E%3Cpath d='M0,0 L26,20 L0,40 M26,20 H60' fill='none' stroke='%23007749' stroke-width='6'/%3E%3Cpolygon points='0,6 18,20 0,34' fill='%23000000' stroke='%23FFB81C' stroke-width='2.5'/%3E%3C/svg%3E",
 };
+
+export interface NationalityOption {
+  code: string;
+  name: string;
+}
+
+export const NATIONALITY_OPTIONS: NationalityOption[] = [
+  { code: 'DE', name: 'Deutschland' },
+  { code: 'AT', name: 'Österreich' },
+  { code: 'CH', name: 'Schweiz' },
+  { code: 'AR', name: 'Argentinien' },
+  { code: 'AU', name: 'Australien' },
+  { code: 'BE', name: 'Belgien' },
+  { code: 'BA', name: 'Bosnien-Herzegowina' },
+  { code: 'BR', name: 'Brasilien' },
+  { code: 'BG', name: 'Bulgarien' },
+  { code: 'CN', name: 'China' },
+  { code: 'DK', name: 'Dänemark' },
+  { code: 'FI', name: 'Finnland' },
+  { code: 'FR', name: 'Frankreich' },
+  { code: 'GR', name: 'Griechenland' },
+  { code: 'GB', name: 'Großbritannien' },
+  { code: 'IN', name: 'Indien' },
+  { code: 'IE', name: 'Irland' },
+  { code: 'IT', name: 'Italien' },
+  { code: 'JM', name: 'Jamaika' },
+  { code: 'JP', name: 'Japan' },
+  { code: 'CA', name: 'Kanada' },
+  { code: 'HR', name: 'Kroatien' },
+  { code: 'LU', name: 'Luxemburg' },
+  { code: 'MX', name: 'Mexiko' },
+  { code: 'MC', name: 'Monaco' },
+  { code: 'NZ', name: 'Neuseeland' },
+  { code: 'NL', name: 'Niederlande' },
+  { code: 'NO', name: 'Norwegen' },
+  { code: 'PA', name: 'Panama' },
+  { code: 'PL', name: 'Polen' },
+  { code: 'PT', name: 'Portugal' },
+  { code: 'RO', name: 'Rumänien' },
+  { code: 'SA', name: 'Saudi-Arabien' },
+  { code: 'SE', name: 'Schweden' },
+  { code: 'RS', name: 'Serbien' },
+  { code: 'SK', name: 'Slowakei' },
+  { code: 'SI', name: 'Slowenien' },
+  { code: 'ES', name: 'Spanien' },
+  { code: 'ZA', name: 'Südafrika' },
+  { code: 'KR', name: 'Südkorea' },
+  { code: 'TH', name: 'Thailand' },
+  { code: 'CZ', name: 'Tschechien' },
+  { code: 'TR', name: 'Türkei' },
+  { code: 'UA', name: 'Ukraine' },
+  { code: 'HU', name: 'Ungarn' },
+  { code: 'US', name: 'USA' },
+  { code: 'AE', name: 'Vereinigte Arabische Emirate' },
+];
+
+export function getCountryNameByCode(code?: string, fallback?: string): string {
+  const upper = (code || '').trim().toUpperCase();
+  if (!upper) return fallback || 'Deutschland';
+  const normalized = upper === 'UK' ? 'GB' : upper;
+  const match = NATIONALITY_OPTIONS.find((item) => item.code === normalized);
+  if (match) return match.name;
+  return fallback || upper;
+}
 
 export function resolvePublicUrl(url?: string): string {
   if (!url) return '';
