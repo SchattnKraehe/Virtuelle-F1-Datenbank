@@ -383,7 +383,7 @@ interface LeagueContextValue {
   deleteSeason: (seasonId: string) => Promise<void>;
   upsertTeam: (team: Team) => Promise<void>;
   upsertDriver: (driver: Driver) => Promise<void>;
-  saveDriverContract: (driverId: string, contract: DriverContract) => Promise<void>;
+  saveDriverContract: (driverId: string, contract: DriverContract) => Promise<boolean>;
   terminateDriverContract: (params: {
     driverId: string;
     nextRole: 'Ersatzfahrer' | 'Nicht verfügbar';
@@ -1278,15 +1278,28 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const saveDriverContract = useCallback(
-    async (driverId: string, contract: DriverContract) => {
+    async (driverId: string, contract: DriverContract): Promise<boolean> => {
       if (!isAdminMode) {
         pushToast('Nur Admins dürfen Verträge speichern.', 'red');
-        return;
+        return false;
       }
       const driver = drivers.find((d) => d.id === driverId);
-      if (!driver) return;
+      if (!driver) return false;
 
       const team = teams.find((t) => t.id === contract.teamId);
+      const takenCockpits = contract.teamId
+        ? getTeamDivisionDrivers(drivers, contract.teamId, driver.division, driver.id)
+        : [];
+      const teamIsFull = takenCockpits.length >= MAX_DRIVERS_PER_TEAM_PER_DIVISION;
+
+      if (teamIsFull && !contract.isTeamPrincipal) {
+        pushToast(
+          `${team?.name ?? contract.teamId} hat bereits ${MAX_DRIVERS_PER_TEAM_PER_DIVISION} Stammfahrer im Cockpit. Bitte zuerst einen bestehenden Vertrag auflösen.`,
+          'red'
+        );
+        return false;
+      }
+
       const sponsor = getSponsorById(contract.sponsorId);
       const now = new Date().toISOString();
       const today = now.slice(0, 10);
@@ -1379,8 +1392,13 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: now,
       };
 
+      const assignToCockpit = Boolean(contract.teamId && !teamIsFull);
       const updatedDriver: Driver = {
         ...driver,
+        teamId: assignToCockpit ? contract.teamId : driver.teamId,
+        status: assignToCockpit ? 'Teamfahrer' : driver.status,
+        seasonRole: assignToCockpit ? 'Stammfahrer' : driver.seasonRole,
+        archived: assignToCockpit ? false : driver.archived,
         balance: Math.round((driver.balance + driverBalanceDelta) * 100) / 100,
         principalTeamId: contract.isTeamPrincipal ? contract.teamId : driver.principalTeamId,
         contract: updatedContract,
@@ -1442,7 +1460,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (driverBalanceDelta > 0) {
         pushToast(
-          `Vertrag gespeichert · +${driverBalanceDelta.toLocaleString('de-DE')} € sofort auf ${driver.name}s Konto gebucht`,
+          `Vertrag gespeichert · ${driver.name} ist jetzt Stammfahrer (${team?.shortName ?? contract.teamId}) · +${driverBalanceDelta.toLocaleString('de-DE')} € gebucht`,
           'gold'
         );
       } else if (driverBalanceDelta < 0) {
@@ -1451,8 +1469,12 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           'cyan'
         );
       } else {
-        pushToast(`Vertrag für „${driver.name}“ gespeichert`, 'cyan');
+        pushToast(
+          `Vertrag für „${driver.name}“ gespeichert (${team?.shortName ?? contract.teamId} · Stammfahrer)`,
+          'cyan'
+        );
       }
+      return true;
     },
     [isAdminMode, drivers, teams, finances, activeSeason, persistAdminDoc, pushToast]
   );
@@ -3081,7 +3103,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             feePaid: false,
             onlyTeamPoints: true,
             status: 'Entzogen',
-            validUntil: existingLic?.validUntil ?? '2027-12-31',
+            validUntil: seasonObj.endDate || '2027-04-11',
           });
           return;
         }
@@ -3123,7 +3145,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             feePaid: true,
             onlyTeamPoints: false,
             status: 'Aktiv',
-            validUntil: existingLic?.validUntil ?? '2027-12-31',
+            validUntil: seasonObj.endDate || '2027-04-11',
           });
         } else {
           insufficientCount += 1;
@@ -3147,7 +3169,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             feePaid: false,
             onlyTeamPoints: true,
             status: 'Entzogen',
-            validUntil: existingLic?.validUntil ?? '2027-12-31',
+            validUntil: seasonObj.endDate || '2027-04-11',
           });
         }
       });
@@ -3266,7 +3288,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         feePaid: true,
         onlyTeamPoints: false,
         status: 'Aktiv',
-        validUntil: existingLic?.validUntil ?? '2027-12-31',
+        validUntil: seasonObj.endDate || '2027-04-11',
       };
 
       setDrivers((prev) => prev.map((d) => (d.id === driverId ? updatedDriver : d)));
@@ -3323,7 +3345,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         feePaid: nextLicensed,
         onlyTeamPoints: !nextLicensed,
         status: nextLicensed ? 'Aktiv' : 'Entzogen',
-        validUntil: existingLic?.validUntil ?? '2027-12-31',
+        validUntil: seasonObj.endDate || '2027-04-11',
       };
 
       setDrivers((prev) => prev.map((d) => (d.id === driverId ? updatedDriver : d)));

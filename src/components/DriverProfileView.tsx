@@ -1095,10 +1095,11 @@ export const DriverProfileView: React.FC<{
         driverLicense={driverLicense}
         activeLoan={activeLoan}
         activeSeasonId={activeSeason.id}
+        activeSeasonCode={activeSeason.code}
         activeSeasonName={activeSeason.name}
         isAdminMode={isAdminMode}
         onSaveContract={async (contract: DriverContract) => {
-          await saveDriverContract(driver.id, contract);
+          return saveDriverContract(driver.id, contract);
         }}
         onTerminateContract={async (params) => {
           await terminateDriverContract({

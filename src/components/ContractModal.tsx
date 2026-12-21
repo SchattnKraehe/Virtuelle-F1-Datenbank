@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Award, CheckCircle2, FileText, ShieldAlert, UserX } from 'lucide-react';
 import {
   formatCurrency,
-  formatDateDE,
   getTeamDivisionDrivers,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
 } from '../lib/calculations';
@@ -25,9 +24,10 @@ interface ContractModalProps {
   driverLicense?: License;
   activeLoan?: DriverLoan;
   activeSeasonId?: string;
+  activeSeasonCode?: string;
   activeSeasonName?: string;
   isAdminMode: boolean;
-  onSaveContract: (contract: DriverContract) => Promise<void>;
+  onSaveContract: (contract: DriverContract) => Promise<boolean>;
   onTerminateContract: (params: {
     nextRole: 'Ersatzfahrer' | 'Nicht verfügbar';
     paySeverance?: boolean;
@@ -61,6 +61,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
   driverLicense,
   activeLoan,
   activeSeasonId,
+  activeSeasonCode,
   activeSeasonName,
   isAdminMode,
   onSaveContract,
@@ -225,7 +226,7 @@ export const ContractModal: React.FC<ContractModalProps> = ({
     }
 
     setError('');
-    await onSaveContract({
+    const saved = await onSaveContract({
       teamId,
       termSeasons,
       extensionSalaryIncreasePct: Math.max(0, Math.min(100, Number(extensionIncreasePct) || 0)),
@@ -242,7 +243,9 @@ export const ContractModal: React.FC<ContractModalProps> = ({
       clauseText: clauseText.trim() || undefined,
       updatedAt: new Date().toISOString(),
     });
-    setEditing(false);
+    if (saved) {
+      setEditing(false);
+    }
   };
 
   const contractTeam = teams.find((t) => t.id === (existing?.teamId || driver.teamId));
@@ -268,9 +271,10 @@ export const ContractModal: React.FC<ContractModalProps> = ({
           </div>
           <div className="rounded-lg bg-[#090E13] border border-white/[0.08] p-3">
             <div className="text-[11px] text-slate-400">Gültig bis</div>
-            <div className="font-mono text-sm font-semibold text-white mt-0.5">
-              {formatDateDE(driverLicense?.validUntil ?? '2027-06-30')}
+            <div className="text-sm font-semibold text-white mt-0.5">
+              Saisonende {activeSeasonCode ?? '03/26'}
             </div>
+            <div className="text-[10px] text-slate-400 font-mono">12 Rennen</div>
           </div>
           <div className="rounded-lg bg-[#090E13] border border-white/[0.08] p-3">
             <div className="text-[11px] text-slate-400">Aktive Leihe</div>
@@ -336,6 +340,27 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                 )
               )}
 
+              {isAdminMode &&
+                existing.teamId &&
+                (driver.teamId !== existing.teamId ||
+                  driver.status !== 'Teamfahrer' ||
+                  driver.seasonRole !== 'Stammfahrer') && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#06B6D4]/10 border border-[#06B6D4]/35 px-3.5 py-2.5 text-xs text-slate-200">
+                    <span>
+                      Team (<strong className="text-white">{contractTeam?.name ?? existing.teamId}</strong>) &amp; Status{' '}
+                      <strong className="text-[#22D3EE]">Stammfahrer</strong> wurden im Fahrerprofil noch nicht übernommen.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSaveContract(existing)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#06B6D4] text-[#041218] font-semibold hover:bg-[#22D3EE] transition-colors cursor-pointer shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Jetzt ins Team übernehmen</span>
+                    </button>
+                  </div>
+                )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#090E13] border border-white/[0.08] p-4 text-sm">
                 <div>
                   <div className="text-[11px] text-slate-400">Team</div>
@@ -355,7 +380,9 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                 <div>
                   <div className="text-[11px] text-slate-400">Laufzeit</div>
                   <div className="font-medium text-white mt-0.5">
-                    {existing.termSeasons === 2 ? 'Aktuelle Saison + 1 weitere Saison' : 'Nur aktuelle Saison'}
+                    {existing.termSeasons === 2
+                      ? `Saison ${activeSeasonCode ?? '03/26'} + 1 weitere Saison (24 Rennen)`
+                      : `Nur Saison ${activeSeasonCode ?? '03/26'} (12 Rennen)`}
                   </div>
                 </div>
                 <div>
@@ -867,9 +894,21 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                     className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/12 text-white"
                   >
                     <option value="">— Team wählen —</option>
-                    {teams.map((t) => (
-                      <option key={t.id} value={t.id}>{t.name}</option>
-                    ))}
+                    {teams.map((t) => {
+                      const taken = getTeamDivisionDrivers(
+                        drivers,
+                        t.id,
+                        driver.division,
+                        driver.id
+                      ).length;
+                      const full = taken >= MAX_DRIVERS_PER_TEAM_PER_DIVISION;
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({taken}/{MAX_DRIVERS_PER_TEAM_PER_DIVISION}
+                          {full ? ' · Voll' : ''})
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -889,8 +928,8 @@ export const ContractModal: React.FC<ContractModalProps> = ({
                     onChange={(e) => setTermSeasons(Number(e.target.value) as 1 | 2)}
                     className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/12 text-white"
                   >
-                    <option value={1}>Aktuelle Saison</option>
-                    <option value={2}>Aktuelle Saison + 1 weitere Saison</option>
+                    <option value={1}>Aktuelle Saison ({activeSeasonCode ?? '03/26'} · 12 Rennen)</option>
+                    <option value={2}>Aktuelle Saison + 1 weitere Saison (24 Rennen)</option>
                   </select>
                 </div>
 
