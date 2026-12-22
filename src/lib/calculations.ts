@@ -600,6 +600,52 @@ export function countryCodeToFlag(code: string): string {
 
 export const MAX_DRIVERS_PER_TEAM_PER_DIVISION = 2;
 
+export function findDriverNumberConflict(
+  drivers: Driver[],
+  number: number,
+  options: {
+    excludeDriverId?: string;
+    division?: number;
+    hasMultipleDivisions?: boolean;
+  } = {}
+): Driver | undefined {
+  const num = Math.round(Number(number));
+  if (!Number.isFinite(num) || num < 0) return undefined;
+  const { excludeDriverId } = options;
+  return drivers.find((d) => {
+    if (d.id === excludeDriverId) return false;
+    if (!isDriverActiveInSeason(d)) return false;
+    return d.number === num;
+  });
+}
+
+export function findNextFreeDriverNumber(
+  drivers: Driver[],
+  options: {
+    excludeDriverId?: string;
+    division?: number;
+    hasMultipleDivisions?: boolean;
+    preferredStart?: number;
+  } = {}
+): number {
+  const { excludeDriverId, preferredStart = 2 } = options;
+  const used = new Set<number>();
+  drivers.forEach((d) => {
+    if (d.id === excludeDriverId) return;
+    if (!isDriverActiveInSeason(d)) return;
+    used.add(d.number);
+  });
+  for (let n = Math.max(1, preferredStart); n <= 99; n++) {
+    if (!used.has(n)) return n;
+  }
+  for (let n = 2; n < Math.max(2, preferredStart); n++) {
+    if (!used.has(n)) return n;
+  }
+  let n = 100;
+  while (used.has(n)) n++;
+  return n;
+}
+
 export function getTeamDivisionDrivers(
   drivers: Driver[],
   teamId: string,

@@ -47,8 +47,10 @@ import {
 import {
   calculateRacePerformance,
   computeDiv2AdjustedMarketValues,
+  findDriverNumberConflict,
   getPointsForPosition,
   getTeamDivisionDrivers,
+  isDriverActiveInSeason,
   isPastRegistrationDeadline,
   MARKET_VALUE_MAX,
   MARKET_VALUE_MIN,
@@ -396,7 +398,7 @@ interface LeagueContextValue {
     mode: 'swap' | 'buy_free';
     swapBalances: boolean;
   }) => Promise<boolean>;
-  upsertDriver: (driver: Driver) => Promise<void>;
+  upsertDriver: (driver: Driver) => Promise<boolean>;
   saveDriverContract: (driverId: string, contract: DriverContract) => Promise<boolean>;
   terminateDriverContract: (params: {
     driverId: string;
@@ -1456,7 +1458,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const upsertDriver = useCallback(
-    async (driver: Driver) => {
+    async (driver: Driver): Promise<boolean> => {
       const normalizedTeamId = driver.status === 'Teamfahrer' ? driver.teamId : '';
       const normalizedStatus =
         driver.status === 'Teamfahrer' && !normalizedTeamId ? 'Free Agent' : driver.status;
@@ -1473,15 +1475,37 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             `${teamName} hat in Division ${driver.division} bereits ${MAX_DRIVERS_PER_TEAM_PER_DIVISION} Fahrer (Maximum).`,
             'red'
           );
-          return;
+          return false;
         }
       }
+      const cleanNumber = Math.max(0, Math.min(999, Math.round(Number(driver.number) || 0)));
       const updated: Driver = {
         ...driver,
+        number: cleanNumber,
         teamId: normalizedTeamId,
         status: normalizedStatus,
         updatedAt: new Date().toISOString(),
       };
+      const existingDriver = drivers.find((d) => d.id === updated.id);
+      const shouldCheckNumberUniqueness =
+        isDriverActiveInSeason(updated) &&
+        (!existingDriver ||
+          existingDriver.number !== updated.number ||
+          !isDriverActiveInSeason(existingDriver));
+
+      if (shouldCheckNumberUniqueness) {
+        const conflict = findDriverNumberConflict(drivers, updated.number, {
+          excludeDriverId: updated.id,
+        });
+        if (conflict) {
+          pushToast(
+            `Startnummer #${updated.number} ist in dieser Liga bereits an ${conflict.name} vergeben.`,
+            'red'
+          );
+          return false;
+        }
+      }
+
       setDrivers((prev) => {
         const exists = prev.some((d) => d.id === updated.id);
         return exists ? prev.map((d) => (d.id === updated.id ? updated : d)) : [...prev, updated];
@@ -1512,8 +1536,9 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
       pushToast(`Profil „${updated.name}“ aktualisiert`, 'cyan');
+      return true;
     },
-    [drivers, teams, isCloudAdmin, cloudConnected, user, persistAdminDoc, pushToast]
+    [drivers, teams, activeSeason.divisionCount, isCloudAdmin, cloudConnected, user, persistAdminDoc, pushToast]
   );
 
   const saveDriverContract = useCallback(

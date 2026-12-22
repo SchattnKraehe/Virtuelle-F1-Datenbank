@@ -3,6 +3,8 @@ import { LayoutGrid, Plus, Search, ShieldCheck, ShieldOff, UserSquare2 } from 'l
 import { useLeague } from '../context/LeagueContext';
 import {
   computeDriverStats,
+  findDriverNumberConflict,
+  findNextFreeDriverNumber,
   formatMarketValue,
   getCountryNameByCode,
   getDriverDisplayTeam,
@@ -113,8 +115,42 @@ export const DriversView: React.FC = () => {
   const isOtherSectionOpen =
     otherOpen || teamFilter === 'NOT_AVAILABLE' || (queryText.trim().length > 0 && filteredOther.length > 0);
 
+  const targetCreateDiv = hasMultipleDivisions ? newDiv : 1;
+
+  const createNumberConflict = useMemo(
+    () =>
+      findDriverNumberConflict(drivers, Number(newNumber), {
+        division: targetCreateDiv,
+        hasMultipleDivisions,
+      }),
+    [drivers, newNumber, targetCreateDiv, hasMultipleDivisions]
+  );
+
+  const nextFreeCreateNumber = useMemo(
+    () =>
+      findNextFreeDriverNumber(drivers, {
+        division: targetCreateDiv,
+        hasMultipleDivisions,
+      }),
+    [drivers, targetCreateDiv, hasMultipleDivisions]
+  );
+
+  const handleOpenCreate = () => {
+    const initialDiv = hasMultipleDivisions ? newDiv : 1;
+    setNewNumber(
+      String(
+        findNextFreeDriverNumber(drivers, {
+          division: initialDiv,
+          hasMultipleDivisions,
+        })
+      )
+    );
+    setCreateOpen(true);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createNumberConflict) return;
     const id = `d-${Date.now().toString(36)}`;
     const targetDiv = hasMultipleDivisions ? newDiv : 1;
     const assignedTeamId =
@@ -125,7 +161,7 @@ export const DriversView: React.FC = () => {
     const nextDriver: Driver = {
       id,
       name: newName.trim() || `Fahrer #${newNumber}`,
-      number: Number(newNumber) || 99,
+      number: Number(newNumber) || nextFreeCreateNumber,
       countryCode: newCountry.toUpperCase().slice(0, 2) || 'DE',
       countryName: getCountryNameByCode(newCountry, 'Deutschland'),
       status: assignedTeamId ? 'Teamfahrer' : 'Free Agent',
@@ -147,7 +183,8 @@ export const DriversView: React.FC = () => {
       balance: 100000,
       marketHistory: [{ roundLabel: 'R1', seasonId: activeSeason.id, value: 1200000, delta: 0 }],
     };
-    await upsertDriver(nextDriver);
+    const saved = await upsertDriver(nextDriver);
+    if (!saved) return;
     openDriverProfile(nextDriver.id);
     setViewMode('dossier');
     setCreateOpen(false);
@@ -231,7 +268,7 @@ export const DriversView: React.FC = () => {
         {isAdminMode && (
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={handleOpenCreate}
             className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#DC2626] text-white hover:bg-[#EF4444] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -523,8 +560,24 @@ export const DriversView: React.FC = () => {
                 max={999}
                 value={newNumber}
                 onChange={(e) => setNewNumber(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white font-mono"
+                className={`w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border text-white font-mono focus:outline-none ${
+                  createNumberConflict
+                    ? 'border-[#EF4444] focus:border-[#EF4444]'
+                    : 'border-white/10 focus:border-[#06B6D4]'
+                }`}
               />
+              {createNumberConflict && (
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#FCA5A5]">
+                  <span>Vergeben an {createNumberConflict.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setNewNumber(String(nextFreeCreateNumber))}
+                    className="text-[#22D3EE] hover:underline font-medium cursor-pointer"
+                  >
+                    #{nextFreeCreateNumber} nehmen
+                  </button>
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-xs text-slate-400 mb-1">Nationalität</label>
@@ -609,7 +662,8 @@ export const DriversView: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#DC2626] text-white hover:bg-[#EF4444] cursor-pointer"
+              disabled={Boolean(createNumberConflict)}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#DC2626] text-white hover:bg-[#EF4444] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Anlegen
             </button>

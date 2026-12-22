@@ -11,6 +11,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
+import { findNextFreeDriverNumber } from '../lib/calculations';
 import { WEATHER_OPTIONS } from '../lib/driverProfileMeta';
 import { HELMET_PRESETS } from '../lib/seedData';
 import { Driver, RaceWeather } from '../lib/types';
@@ -234,7 +235,12 @@ export const RaceImageScannerModal: React.FC<Props> = ({ open, onClose }) => {
 
   const handleQuickCreateDriver = async (row: AnalyzedRow) => {
     const newId = `d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-    const nextNum = 50 + Math.floor(Math.random() * 45);
+    const targetDiv = hasMultipleDivisions ? division : 1;
+    const nextNum = findNextFreeDriverNumber(drivers, {
+      division: targetDiv,
+      hasMultipleDivisions,
+      preferredStart: 50,
+    });
     const created: Driver = {
       id: newId,
       name: row.driverName,

@@ -26,6 +26,8 @@ import { useLeague } from '../context/LeagueContext';
 import {
   computeDriverStats,
   countryCodeToFlag,
+  findDriverNumberConflict,
+  findNextFreeDriverNumber,
   formatCurrency,
   formatDateDE,
   getCountryNameByCode,
@@ -219,6 +221,30 @@ export const DriverProfileView: React.FC<{
 
   const editable = canEditDriver(driver);
 
+  const draftIsActive =
+    !draft.archived &&
+    draft.status !== 'Nicht verfügbar' &&
+    draft.seasonRole !== 'Nicht verfügbar';
+
+  const numberConflict = useMemo(() => {
+    if (!editOpen || !draftIsActive) return undefined;
+    return findDriverNumberConflict(drivers, draft.number, {
+      excludeDriverId: driver.id,
+      division: draft.division,
+      hasMultipleDivisions,
+    });
+  }, [editOpen, draftIsActive, drivers, draft.number, driver.id, draft.division, hasMultipleDivisions]);
+
+  const suggestedFreeNumber = useMemo(
+    () =>
+      findNextFreeDriverNumber(drivers, {
+        excludeDriverId: driver.id,
+        division: draft.division,
+        hasMultipleDivisions,
+      }),
+    [drivers, driver.id, draft.division, hasMultipleDivisions]
+  );
+
   const handleOpenEdit = () => {
     setDraft({ ...driver });
     setBookLicenseOnSave(false);
@@ -286,7 +312,15 @@ export const DriverProfileView: React.FC<{
       normalizedStatus !== 'Nicht verfügbar' &&
       !paidLicenseThisSeason;
 
-    await upsertDriver({
+    if (numberConflict) {
+      pushToast(
+        `Startnummer #${draft.number} ist in dieser Liga bereits an ${numberConflict.name} vergeben.`,
+        'red'
+      );
+      return;
+    }
+
+    const saved = await upsertDriver({
       ...draft,
       teamId: normalizedTeamId,
       status: normalizedStatus,
@@ -296,6 +330,7 @@ export const DriverProfileView: React.FC<{
       dna: draft.dnaManual || dnaMeta.dna.label,
       isBlankProfile: isAdminMode ? draft.isBlankProfile : false,
     });
+    if (!saved) return;
 
     if (isAdminMode && activatingWithoutPaidLicense) {
       if (bookLicenseOnSave) {
@@ -1157,10 +1192,28 @@ export const DriverProfileView: React.FC<{
               <label className="block text-xs text-slate-400 mb-1">Startnummer (#)</label>
               <input
                 type="number"
+                min={0}
+                max={999}
                 value={draft.number}
                 onChange={(e) => setDraft({ ...draft, number: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white font-mono focus:outline-none focus:border-[#06B6D4]"
+                className={`w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border text-white font-mono focus:outline-none ${
+                  numberConflict
+                    ? 'border-[#EF4444] focus:border-[#EF4444]'
+                    : 'border-white/10 focus:border-[#06B6D4]'
+                }`}
               />
+              {numberConflict && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#FCA5A5]">
+                  <span>Bereits vergeben an {numberConflict.name}.</span>
+                  <button
+                    type="button"
+                    onClick={() => setDraft({ ...draft, number: suggestedFreeNumber })}
+                    className="text-[#22D3EE] hover:underline font-medium cursor-pointer"
+                  >
+                    Freie Nr. #{suggestedFreeNumber} wählen
+                  </button>
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-xs text-slate-400 mb-1">Nationalität</label>
@@ -1551,7 +1604,8 @@ export const DriverProfileView: React.FC<{
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#06B6D4] text-[#041218] hover:bg-[#22D3EE] cursor-pointer"
+              disabled={Boolean(numberConflict)}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#06B6D4] text-[#041218] hover:bg-[#22D3EE] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Speichern
             </button>
