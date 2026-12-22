@@ -214,6 +214,8 @@ export interface RaceRegistration {
 }
 
 export type FinanceCategory =
+  | 'Startguthaben'
+  | 'Gutschrift'
   | 'Gehalt'
   | 'Sponsor'
   | 'Punkte-Prämie'

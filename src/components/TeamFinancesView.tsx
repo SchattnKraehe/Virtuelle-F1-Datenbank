@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
+  Trash2,
   Trophy,
 } from 'lucide-react';
 import {
@@ -84,6 +85,8 @@ interface TeamFinanceRow {
 }
 
 const TEAM_CATEGORIES: FinanceCategory[] = [
+  'Startguthaben',
+  'Gutschrift',
   'Sponsor',
   'Gehalt',
   'Punkte-Prämie',
@@ -91,6 +94,8 @@ const TEAM_CATEGORIES: FinanceCategory[] = [
   'Strafe',
   'Gebühr',
 ];
+
+const EXPENSE_DEFAULT_CATEGORIES: FinanceCategory[] = ['Lizenzkosten', 'Strafe', 'Gebühr'];
 
 function formatEuroFull(value: number): string {
   const formatted = new Intl.NumberFormat('de-DE', {
@@ -112,7 +117,8 @@ function formatEuroCompact(value: number): string {
 }
 
 export const TeamFinancesView: React.FC = () => {
-  const { teams, finances, races, activeSeason, isAdminMode, upsertTeam, addTransaction } = useLeague();
+  const { teams, finances, races, activeSeason, isAdminMode, upsertTeam, addTransaction, deleteTransaction } = useLeague();
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<'cards' | 'table' | 'rules'>('cards');
   const [selectedDetailTeamId, setSelectedDetailTeamId] = useState<string | null>(null);
@@ -1228,6 +1234,9 @@ export const TeamFinancesView: React.FC = () => {
                     <th className="px-3 py-2.5 font-semibold">Kategorie</th>
                     <th className="px-3 py-2.5 font-semibold">Beschreibung</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Betrag</th>
+                    {isAdminMode && (
+                      <th className="px-3 py-2.5 font-semibold text-right">Storno</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/6">
@@ -1264,6 +1273,40 @@ export const TeamFinancesView: React.FC = () => {
                         >
                           {tx.amount > 0 ? `+${formatEuroFull(tx.amount)}` : formatEuroFull(tx.amount)}
                         </td>
+                        {isAdminMode && (
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            {confirmDeleteTxId === tx.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await deleteTransaction(tx.id);
+                                    setConfirmDeleteTxId(null);
+                                  }}
+                                  className="px-2 py-1 text-[11px] font-semibold rounded bg-[#EF4444] text-white hover:bg-[#DC2626] cursor-pointer"
+                                >
+                                  Stornieren
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteTxId(null)}
+                                  className="px-2 py-1 text-[11px] rounded border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+                                >
+                                  Abbrechen
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title="Team-Buchung stornieren & Kontostand korrigieren"
+                                onClick={() => setConfirmDeleteTxId(tx.id)}
+                                className="p-1.5 rounded-md text-slate-400 hover:text-[#F87171] hover:bg-[#EF4444]/10 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -1414,7 +1457,11 @@ export const TeamFinancesView: React.FC = () => {
               <label className="block text-xs text-slate-400 mb-1.5">Kategorie</label>
               <select
                 value={txCategory}
-                onChange={(e) => setTxCategory(e.target.value as FinanceCategory)}
+                onChange={(e) => {
+                  const nextCat = e.target.value as FinanceCategory;
+                  setTxCategory(nextCat);
+                  setTxType(EXPENSE_DEFAULT_CATEGORIES.includes(nextCat) ? 'expense' : 'income');
+                }}
                 className="w-full px-3 py-2 text-sm rounded-lg bg-[#0A0D12] border border-white/10 text-white focus:outline-none focus:border-[#06B6D4]"
               >
                 {TEAM_CATEGORIES.map((c) => (

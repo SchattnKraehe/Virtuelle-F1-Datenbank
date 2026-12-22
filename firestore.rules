@@ -133,7 +133,7 @@ service cloud.firestore {
         data.id is string && data.id.size() <= 64 &&
         data.driverId is string && data.driverId.size() <= 64 &&
         data.seasonId is string && data.seasonId.size() <= 64 &&
-        data.category in ['Gehalt', 'Sponsor', 'Punkte-Prämie', 'Lizenzkosten', 'Leihvertrag', 'Strafe', 'Gebühr'] &&
+        data.category in ['Startguthaben', 'Gutschrift', 'Gehalt', 'Sponsor', 'Punkte-Prämie', 'Lizenzkosten', 'Leihvertrag', 'Strafe', 'Gebühr'] &&
         data.amount is number &&
         data.description is string && data.description.size() <= 160 &&
         data.date is string && data.date.size() <= 32;

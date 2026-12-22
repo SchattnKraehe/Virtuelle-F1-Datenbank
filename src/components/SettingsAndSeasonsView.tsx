@@ -241,22 +241,24 @@ export const SettingsAndSeasonsView: React.FC = () => {
 
   // Quick Finance Booking
   const [finDriverId, setFinDriverId] = useState(drivers[0]?.id ?? '');
-  const [finCat, setFinCat] = useState<FinanceCategory>('Gehalt');
-  const [finAmount, setFinAmount] = useState('50000');
+  const [finType, setFinType] = useState<'income' | 'expense'>('income');
+  const [finCat, setFinCat] = useState<FinanceCategory>('Startguthaben');
+  const [finAmount, setFinAmount] = useState('');
   const [finDesc, setFinDesc] = useState('');
 
   const handleQuickFinance = async (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = Number(finAmount) || 0;
-    const isExpense = finCat === 'Lizenzkosten' || finCat === 'Strafe' || finCat === 'Gebühr';
+    const raw = Math.abs(Math.round(Number(finAmount) || 0));
+    if (raw <= 0) return;
     await addTransaction({
       driverId: finDriverId || drivers[0]?.id,
       seasonId: activeSeason.id,
       category: finCat,
-      amount: isExpense ? -Math.abs(raw) : raw,
+      amount: finType === 'expense' ? -raw : raw,
       description: finDesc.trim() || `${finCat} (${activeSeason.name})`,
       date: new Date().toISOString().slice(0, 10),
     });
+    setFinAmount('');
     setFinDesc('');
   };
 
@@ -1357,45 +1359,85 @@ export const SettingsAndSeasonsView: React.FC = () => {
         </form>
 
         {isAdminMode && (
-          <form onSubmit={handleQuickFinance} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 p-4 rounded-lg bg-[#0A0D12] border border-white/8">
-            <select
-              value={finDriverId}
-              onChange={(e) => setFinDriverId(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white"
-            >
-              {drivers.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-            <select
-              value={finCat}
-              onChange={(e) => setFinCat(e.target.value as FinanceCategory)}
-              className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white"
-            >
-              {(['Gehalt', 'Sponsor', 'Punkte-Prämie', 'Lizenzkosten', 'Leihvertrag', 'Strafe', 'Gebühr'] as FinanceCategory[]).map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-            <input
-              type="number"
-              required
-              value={finAmount}
-              onChange={(e) => setFinAmount(e.target.value)}
-              placeholder="Betrag €"
-              className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white font-mono"
-            />
-            <input
-              value={finDesc}
-              onChange={(e) => setFinDesc(e.target.value)}
-              placeholder="Beschreibung"
-              className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#EAB308] text-[#0A0D12] hover:bg-[#FACC15] cursor-pointer"
-            >
-              Buchen
-            </button>
+          <form onSubmit={handleQuickFinance} className="space-y-3 p-4 rounded-lg bg-[#0A0D12] border border-white/8">
+            <div className="grid grid-cols-2 gap-2 max-w-sm">
+              <button
+                type="button"
+                onClick={() => setFinType('income')}
+                className={`py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                  finType === 'income'
+                    ? 'bg-[#22C55E]/15 border-[#22C55E]/50 text-[#4ADE80]'
+                    : 'bg-[#12161E] border-white/10 text-slate-400 hover:text-white'
+                }`}
+              >
+                + Einnahme / Gutschrift
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinType('expense')}
+                className={`py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                  finType === 'expense'
+                    ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#F87171]'
+                    : 'bg-[#12161E] border-white/10 text-slate-400 hover:text-white'
+                }`}
+              >
+                − Ausgabe / Abzug
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <select
+                value={finDriverId}
+                onChange={(e) => setFinDriverId(e.target.value)}
+                className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white"
+              >
+                {drivers.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+              <select
+                value={finCat}
+                onChange={(e) => {
+                  const nextCat = e.target.value as FinanceCategory;
+                  setFinCat(nextCat);
+                  setFinType(
+                    nextCat === 'Lizenzkosten' || nextCat === 'Strafe' || nextCat === 'Gebühr'
+                      ? 'expense'
+                      : 'income'
+                  );
+                }}
+                className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white"
+              >
+                {(['Startguthaben', 'Gutschrift', 'Gehalt', 'Sponsor', 'Punkte-Prämie', 'Lizenzkosten', 'Leihvertrag', 'Strafe', 'Gebühr'] as FinanceCategory[]).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                required
+                value={finAmount}
+                onChange={(e) => setFinAmount(e.target.value)}
+                placeholder="Betrag € (z. B. 10000000)"
+                className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white font-mono"
+              />
+              <input
+                value={finDesc}
+                onChange={(e) => setFinDesc(e.target.value)}
+                placeholder="Beschreibung"
+                className="px-3 py-2 text-xs rounded-lg bg-[#12161E] border border-white/10 text-white"
+              />
+              <button
+                type="submit"
+                className={`px-4 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
+                  finType === 'income'
+                    ? 'bg-[#22C55E] text-[#04120B] hover:bg-[#4ADE80]'
+                    : 'bg-[#EF4444] text-white hover:bg-[#F87171]'
+                }`}
+              >
+                {finType === 'income' ? 'Gutbuchen (+)' : 'Abbuchen (−)'}
+              </button>
+            </div>
           </form>
         )}
 

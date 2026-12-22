@@ -7,10 +7,11 @@ import {
   Pencil,
   Plus,
   Search,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
-import { computeDriverStats, isDriverActiveInSeason } from '../lib/calculations';
+import { computeDriverStats, formatDateDE, isDriverActiveInSeason } from '../lib/calculations';
 import { Driver, FinanceCategory } from '../lib/types';
 import {
   CollapsibleDriverSection,
@@ -50,6 +51,8 @@ interface DriverFinanceRow {
 }
 
 const FINANCE_CATEGORIES: FinanceCategory[] = [
+  'Startguthaben',
+  'Gutschrift',
   'Gehalt',
   'Sponsor',
   'Punkte-Prämie',
@@ -58,6 +61,8 @@ const FINANCE_CATEGORIES: FinanceCategory[] = [
   'Strafe',
   'Gebühr',
 ];
+
+const EXPENSE_DEFAULT_CATEGORIES: FinanceCategory[] = ['Lizenzkosten', 'Strafe', 'Gebühr'];
 
 function formatEuroFull(value: number): string {
   const formatted = new Intl.NumberFormat('de-DE', {
@@ -90,6 +95,7 @@ export const DriverFinancesView: React.FC = () => {
     isAdminMode,
     upsertDriver,
     addTransaction,
+    deleteTransaction,
   } = useLeague();
 
   const [search, setSearch] = useState('');
@@ -98,6 +104,7 @@ export const DriverFinancesView: React.FC = () => {
   const [otherOpen, setOtherOpen] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('balance');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
 
   // Admin quick-edit / booking modal
   const [editDriver, setEditDriver] = useState<Driver | null>(null);
@@ -105,7 +112,7 @@ export const DriverFinancesView: React.FC = () => {
   const [editBeforeSeason, setEditBeforeSeason] = useState('');
   const [txDriverId, setTxDriverId] = useState<string | null>(null);
   const [txType, setTxType] = useState<'income' | 'expense'>('income');
-  const [txCategory, setTxCategory] = useState<FinanceCategory>('Sponsor');
+  const [txCategory, setTxCategory] = useState<FinanceCategory>('Startguthaben');
   const [txAmount, setTxAmount] = useState('');
   const [txDesc, setTxDesc] = useState('');
   const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -302,7 +309,7 @@ export const DriverFinancesView: React.FC = () => {
     e?.stopPropagation();
     setTxDriverId(driverId);
     setTxType('income');
-    setTxCategory('Sponsor');
+    setTxCategory('Startguthaben');
     setTxAmount('');
     setTxDesc('');
     setTxDate(new Date().toISOString().slice(0, 10));
@@ -715,6 +722,117 @@ export const DriverFinancesView: React.FC = () => {
         );
       })()}
 
+      {/* Erfasste Fahrer-Buchungen der Saison (mit Admin-Storno) */}
+      {(() => {
+        const seasonDriverTxs = finances
+          .filter((tx) => tx.seasonId === activeSeason.id && tx.entityType !== 'team')
+          .sort((a, b) => (b.createdAt ?? b.date).localeCompare(a.createdAt ?? a.date));
+        if (seasonDriverTxs.length === 0) return null;
+        return (
+          <div className="rounded-xl bg-[#12161E] border border-white/8 overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#0E1218] border-b border-white/8 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-white">
+                  Fahrer-Buchungen ({activeSeason.name})
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Alle erfassten Einnahmen &amp; Ausgaben dieser Saison{isAdminMode ? ' — fehlerhafte Buchungen kannst du direkt stornieren' : ''}
+                </p>
+              </div>
+              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                {seasonDriverTxs.length} {seasonDriverTxs.length === 1 ? 'Buchung' : 'Buchungen'}
+              </span>
+            </div>
+            <div className="overflow-x-auto max-h-96 overflow-y-auto">
+              <table className="w-full text-xs text-left tabular-nums">
+                <thead className="bg-[#0A0D12] text-[11px] text-slate-400 border-b border-white/8 sticky top-0">
+                  <tr>
+                    <th className="px-4 py-2.5 font-semibold">Datum</th>
+                    <th className="px-3 py-2.5 font-semibold">Fahrer</th>
+                    <th className="px-3 py-2.5 font-semibold">Kategorie</th>
+                    <th className="px-3 py-2.5 font-semibold">Beschreibung</th>
+                    <th className="px-4 py-2.5 font-semibold text-right">Betrag</th>
+                    {isAdminMode && (
+                      <th className="px-3 py-2.5 font-semibold text-right">Storno</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/6">
+                  {seasonDriverTxs.map((tx) => {
+                    const drv = drivers.find((d) => d.id === tx.driverId);
+                    return (
+                      <tr key={tx.id} className="hover:bg-white/[0.025]">
+                        <td className="px-4 py-2.5 font-mono text-slate-400 whitespace-nowrap">
+                          {formatDateDE(tx.date)}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          {drv ? (
+                            <button
+                              type="button"
+                              onClick={() => openDriverProfile(drv.id)}
+                              className="font-medium text-white hover:text-[#22D3EE] cursor-pointer"
+                            >
+                              {drv.name}
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">{tx.driverId}</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-[#22D3EE] whitespace-nowrap">
+                          {tx.category}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-200">{tx.description}</td>
+                        <td
+                          className={`px-4 py-2.5 text-right font-mono font-semibold whitespace-nowrap ${
+                            tx.amount >= 0 ? 'text-[#4ADE80]' : 'text-[#F87171]'
+                          }`}
+                        >
+                          {tx.amount > 0 ? `+${formatEuroFull(tx.amount)}` : formatEuroFull(tx.amount)}
+                        </td>
+                        {isAdminMode && (
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            {confirmDeleteTxId === tx.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await deleteTransaction(tx.id);
+                                    setConfirmDeleteTxId(null);
+                                  }}
+                                  className="px-2 py-1 text-[11px] font-semibold rounded bg-[#EF4444] text-white hover:bg-[#DC2626] cursor-pointer"
+                                >
+                                  Stornieren
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteTxId(null)}
+                                  className="px-2 py-1 text-[11px] rounded border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+                                >
+                                  Abbrechen
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title="Buchung stornieren & Kontostand korrigieren"
+                                onClick={() => setConfirmDeleteTxId(tx.id)}
+                                className="p-1.5 rounded-md text-slate-400 hover:text-[#F87171] hover:bg-[#EF4444]/10 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Admin Edit Balances Modal */}
       <ModalShell
         open={Boolean(editDriver)}
@@ -816,7 +934,11 @@ export const DriverFinancesView: React.FC = () => {
               <label className="block text-xs text-slate-400 mb-1.5">Kategorie</label>
               <select
                 value={txCategory}
-                onChange={(e) => setTxCategory(e.target.value as FinanceCategory)}
+                onChange={(e) => {
+                  const nextCat = e.target.value as FinanceCategory;
+                  setTxCategory(nextCat);
+                  setTxType(EXPENSE_DEFAULT_CATEGORIES.includes(nextCat) ? 'expense' : 'income');
+                }}
                 className="w-full px-3 py-2 text-sm rounded-lg bg-[#0A0D12] border border-white/10 text-white focus:outline-none focus:border-[#06B6D4]"
               >
                 {FINANCE_CATEGORIES.map((c) => (

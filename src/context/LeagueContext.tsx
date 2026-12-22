@@ -459,6 +459,7 @@ interface LeagueContextValue {
     paymentAmount: number;
   }) => Promise<void>;
   addTransaction: (tx: Omit<FinanceTransaction, 'id' | 'createdAt'>) => Promise<void>;
+  deleteTransaction: (txId: string) => Promise<void>;
   upsertLoan: (loan: DriverLoan) => Promise<void>;
   applySeasonCarryover: (keepDriverIds: string[], seasonId: string) => Promise<void>;
   reactivateDriver: (driverId: string) => Promise<void>;
@@ -2909,6 +2910,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const now = new Date().toISOString();
       const created: FinanceTransaction = {
         ...tx,
+        description: (tx.description || '').trim().slice(0, 160) || tx.category,
         id: `tx-${Date.now().toString(36)}`,
         createdAt: now,
       };
@@ -2949,6 +2951,49 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pushToast(`Buchung (${tx.category}) erfasst`, 'cyan');
     },
     [drivers, teams, persistAdminDoc, pushToast]
+  );
+
+  const deleteTransaction = useCallback(
+    async (txId: string) => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins können Buchungen stornieren', 'red');
+        return;
+      }
+      const tx = finances.find((f) => f.id === txId);
+      if (!tx) return;
+      const now = new Date().toISOString();
+
+      setFinances((prev) => prev.filter((f) => f.id !== txId));
+      await removeAdminDoc('finances', txId);
+
+      if (tx.entityType === 'team' && tx.teamId) {
+        const tm = teams.find((t) => t.id === tx.teamId || `team-${t.id}` === tx.driverId);
+        if (tm) {
+          const nextTeam: Team = {
+            ...tm,
+            baseBudget: Math.max(0, tm.baseBudget - tx.amount),
+            balance: Math.round(((tm.balance ?? tm.baseBudget) - tx.amount) * 100) / 100,
+            updatedAt: now,
+          };
+          setTeams((prev) => prev.map((t) => (t.id === tm.id ? nextTeam : t)));
+          await persistAdminDoc('teams', tm.id, nextTeam);
+        }
+      } else if (tx.driverId) {
+        const drv = drivers.find((d) => d.id === tx.driverId);
+        if (drv) {
+          const nextDriver: Driver = {
+            ...drv,
+            balance: drv.balance - tx.amount,
+            updatedAt: now,
+          };
+          setDrivers((prev) => prev.map((d) => (d.id === drv.id ? nextDriver : d)));
+          await persistAdminDoc('drivers', drv.id, nextDriver);
+        }
+      }
+
+      pushToast(`Buchung (${tx.category}) storniert · Kontostand korrigiert`, 'gold');
+    },
+    [isAdminMode, finances, drivers, teams, removeAdminDoc, persistAdminDoc, pushToast]
   );
 
   const upsertLoan = useCallback(
@@ -4184,6 +4229,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setRaceRegistration,
         loanAndRegisterDriver,
         addTransaction,
+        deleteTransaction,
         upsertLoan,
         applySeasonCarryover,
         reactivateDriver,

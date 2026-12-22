@@ -62,6 +62,8 @@ import {
 } from './SharedUI';
 
 const FINANCE_CATEGORIES: FinanceCategory[] = [
+  'Startguthaben',
+  'Gutschrift',
   'Gehalt',
   'Sponsor',
   'Punkte-Prämie',
@@ -70,6 +72,8 @@ const FINANCE_CATEGORIES: FinanceCategory[] = [
   'Strafe',
   'Gebühr',
 ];
+
+const EXPENSE_DEFAULT_CATEGORIES: FinanceCategory[] = ['Lizenzkosten', 'Strafe', 'Gebühr'];
 
 const StatRow: React.FC<{
   label: string;
@@ -106,6 +110,7 @@ export const DriverProfileView: React.FC<{
     executeReleaseClause,
     deleteDriver,
     addTransaction,
+    deleteTransaction,
     hasPaidLicenseForSeason,
     chargeSingleDriverLicense,
     pushToast,
@@ -130,10 +135,12 @@ export const DriverProfileView: React.FC<{
     !paidLicenseThisSeason;
 
   // Transaction state
-  const [txCat, setTxCat] = useState<FinanceCategory>('Gehalt');
-  const [txAmount, setTxAmount] = useState('50000');
+  const [txType, setTxType] = useState<'income' | 'expense'>('income');
+  const [txCat, setTxCat] = useState<FinanceCategory>('Startguthaben');
+  const [txAmount, setTxAmount] = useState('');
   const [txDesc, setTxDesc] = useState('');
-  const [txDate, setTxDate] = useState('2026-12-18');
+  const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
 
   const {
     team: displayTeam,
@@ -374,9 +381,9 @@ export const DriverProfileView: React.FC<{
 
   const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = Number(txAmount) || 0;
-    const isExpense = txCat === 'Lizenzkosten' || txCat === 'Strafe' || txCat === 'Gebühr';
-    const signedAmount = isExpense ? -Math.abs(raw) : raw;
+    const raw = Math.abs(Math.round(Number(txAmount) || 0));
+    if (raw <= 0) return;
+    const signedAmount = txType === 'expense' ? -raw : raw;
     await addTransaction({
       driverId: driver.id,
       seasonId: activeSeason.id,
@@ -385,6 +392,7 @@ export const DriverProfileView: React.FC<{
       description: txDesc.trim() || `${txCat} (${activeSeason.name})`,
       date: txDate,
     });
+    setTxAmount('');
     setTxDesc('');
   };
 
@@ -1126,40 +1134,76 @@ export const DriverProfileView: React.FC<{
           {isAdminMode && (
             <form
               onSubmit={handleSaveTransaction}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-4 rounded-lg bg-[#090E13] border border-white/[0.08]"
+              className="space-y-3 p-4 rounded-lg bg-[#090E13] border border-white/[0.08]"
             >
-              <select
-                value={txCat}
-                onChange={(e) => setTxCat(e.target.value as FinanceCategory)}
-                className="px-3 py-2 text-xs rounded-lg bg-[#0D1318] border border-white/10 text-white"
-              >
-                {FINANCE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                required
-                value={txAmount}
-                onChange={(e) => setTxAmount(e.target.value)}
-                placeholder="Betrag €"
-                className="px-3 py-2 text-xs rounded-lg bg-[#0D1318] border border-white/10 text-white font-mono"
-              />
-              <input
-                value={txDesc}
-                onChange={(e) => setTxDesc(e.target.value)}
-                placeholder="Beschreibung"
-                className="px-3 py-2 text-xs rounded-lg bg-[#0D1318] border border-white/10 text-white"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#EAB308] text-[#0A0D12] hover:bg-[#FACC15] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Buchen</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTxType('income')}
+                  className={`py-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                    txType === 'income'
+                      ? 'bg-[#22C55E]/15 border-[#22C55E]/50 text-[#4ADE80]'
+                      : 'bg-[#0D1318] border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  + Einnahme / Gutschrift
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTxType('expense')}
+                  className={`py-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                    txType === 'expense'
+                      ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#F87171]'
+                      : 'bg-[#0D1318] border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  − Ausgabe / Abzug
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <select
+                  value={txCat}
+                  onChange={(e) => {
+                    const nextCat = e.target.value as FinanceCategory;
+                    setTxCat(nextCat);
+                    setTxType(EXPENSE_DEFAULT_CATEGORIES.includes(nextCat) ? 'expense' : 'income');
+                  }}
+                  className="px-3 py-2 text-xs rounded-lg bg-[#0D1318] border border-white/10 text-white"
+                >
+                  {FINANCE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  required
+                  value={txAmount}
+                  onChange={(e) => setTxAmount(e.target.value)}
+                  placeholder="Betrag € (z. B. 10000000)"
+                  className="px-3 py-2 text-xs rounded-lg bg-[#0D1318] border border-white/10 text-white font-mono"
+                />
+                <input
+                  value={txDesc}
+                  onChange={(e) => setTxDesc(e.target.value)}
+                  placeholder="Beschreibung"
+                  className="px-3 py-2 text-xs rounded-lg bg-[#0D1318] border border-white/10 text-white"
+                />
+                <button
+                  type="submit"
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg cursor-pointer ${
+                    txType === 'income'
+                      ? 'bg-[#22C55E] text-[#04120B] hover:bg-[#4ADE80]'
+                      : 'bg-[#EF4444] text-white hover:bg-[#F87171]'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{txType === 'income' ? 'Gutbuchen (+)' : 'Abbuchen (−)'}</span>
+                </button>
+              </div>
             </form>
           )}
 
@@ -1170,21 +1214,55 @@ export const DriverProfileView: React.FC<{
               </div>
             ) : (
               driverTransactions.map((tx) => (
-                <div key={tx.id} className="py-2.5 flex items-center justify-between gap-4 text-xs">
+                <div key={tx.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div className="min-w-0">
                     <div className="text-white font-medium truncate">{tx.description}</div>
                     <div className="text-slate-400 font-mono mt-0.5">
                       {formatDateDE(tx.date)} · {tx.category}
                     </div>
                   </div>
-                  <span
-                    className={`font-mono font-semibold tabular-nums shrink-0 ${
-                      tx.amount >= 0 ? 'text-[#22D3EE]' : 'text-[#EF4444]'
-                    }`}
-                  >
-                    {tx.amount >= 0 ? '+' : ''}
-                    {formatCurrency(tx.amount)}
-                  </span>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        tx.amount >= 0 ? 'text-[#22D3EE]' : 'text-[#EF4444]'
+                      }`}
+                    >
+                      {tx.amount >= 0 ? '+' : ''}
+                      {formatCurrency(tx.amount)}
+                    </span>
+                    {isAdminMode && (
+                      confirmDeleteTxId === tx.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteTransaction(tx.id);
+                              setConfirmDeleteTxId(null);
+                            }}
+                            className="px-2 py-1 text-[11px] font-semibold rounded bg-[#EF4444] text-white hover:bg-[#DC2626] cursor-pointer"
+                          >
+                            Stornieren
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTxId(null)}
+                            className="px-2 py-1 text-[11px] rounded border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            Abbrechen
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          title="Buchung stornieren & Kontostand zurücksetzen"
+                          onClick={() => setConfirmDeleteTxId(tx.id)}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-[#F87171] hover:bg-[#EF4444]/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
+                  </div>
                 </div>
               ))
             )}

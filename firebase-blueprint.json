@@ -116,7 +116,7 @@
         "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "driverId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "seasonId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "category": { "type": "string", "enum": ["Gehalt", "Sponsor", "Punkte-Prämie", "Lizenzkosten", "Leihvertrag", "Strafe", "Gebühr"] },
+        "category": { "type": "string", "enum": ["Startguthaben", "Gutschrift", "Gehalt", "Sponsor", "Punkte-Prämie", "Lizenzkosten", "Leihvertrag", "Strafe", "Gebühr"] },
         "amount": { "type": "number" },
         "description": { "type": "string", "maxLength": 160 },
         "date": { "type": "string", "maxLength": 32 },
