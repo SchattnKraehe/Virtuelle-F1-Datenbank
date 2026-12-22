@@ -267,8 +267,8 @@ const EQUAL_FACTORS: Record<string, number> = INITIAL_TEAMS.reduce<Record<string
 export const DEFAULT_LEAGUE_LOGO_URL = '/assets/aistudio/1000023820-1_ffd64361.png';
 
 export const DEFAULT_RACE_ORG: RaceOrganizationInfo = {
-  lobbyHost: 'Salamander_no_Luca',
-  altHost: 'SchattnKraehe | Toby',
+  lobbyHost: 'Dr-Geil-Egon',
+  altHost: 'Olivier__Panis',
   streamerName: 'WHITE-_-SHARK',
   streamUrl: 'twitch.tv/x_white_shark_x',
   streamerEa: 'BigWhiteShark86',

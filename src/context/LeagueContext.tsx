@@ -97,14 +97,21 @@ function getTodayDateKey(): string {
 
 function normalizeSettings(raw?: LeagueSettings): LeagueSettings {
   if (!raw) return INITIAL_SETTINGS;
+  const mergedOrg: RaceOrganizationInfo = {
+    ...DEFAULT_RACE_ORG,
+    ...(raw.defaultRaceOrg ?? {}),
+  };
+  if (mergedOrg.lobbyHost === 'Salamander_no_Luca') {
+    mergedOrg.lobbyHost = DEFAULT_RACE_ORG.lobbyHost;
+  }
+  if (mergedOrg.altHost === 'SchattnKraehe | Toby') {
+    mergedOrg.altHost = DEFAULT_RACE_ORG.altHost;
+  }
   return {
     ...INITIAL_SETTINGS,
     ...raw,
     logoUrl: raw.logoUrl === undefined ? DEFAULT_LEAGUE_LOGO_URL : raw.logoUrl,
-    defaultRaceOrg: {
-      ...DEFAULT_RACE_ORG,
-      ...(raw.defaultRaceOrg ?? {}),
-    },
+    defaultRaceOrg: mergedOrg,
   };
 }
 

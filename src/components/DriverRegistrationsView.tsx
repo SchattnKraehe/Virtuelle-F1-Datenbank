@@ -139,18 +139,26 @@ export const DriverRegistrationsView: React.FC = () => {
   );
 
   const activeOrg: RaceOrganizationInfo = useMemo(() => {
-    return {
+    const merged: RaceOrganizationInfo = {
       ...DEFAULT_RACE_ORG,
       ...(settings.defaultRaceOrg ?? {}),
       ...(selectedRace?.raceOrg ?? {}),
     };
+    if (merged.lobbyHost === 'Salamander_no_Luca') {
+      merged.lobbyHost = DEFAULT_RACE_ORG.lobbyHost;
+    }
+    if (merged.altHost === 'SchattnKraehe | Toby') {
+      merged.altHost = DEFAULT_RACE_ORG.altHost;
+    }
+    return merged;
   }, [settings.defaultRaceOrg, selectedRace?.raceOrg]);
 
   const openOrgEditor = () => {
     setOrgDraft({ ...activeOrg });
     setDeadlineDraft(selectedRace?.registrationDeadline ?? '');
-    setSaveAsDefault(false);
+    setSaveAsDefault(isAdminMode);
     setEditingOrg(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSaveOrg = async (e: React.FormEvent) => {
@@ -407,7 +415,7 @@ export const DriverRegistrationsView: React.FC = () => {
             </label>
 
             <label className="space-y-1">
-              <span className="text-xs font-medium text-slate-300">Alternativ-Host</span>
+              <span className="text-xs font-medium text-slate-300">Lobby-Ersatz</span>
               <input
                 type="text"
                 maxLength={80}
@@ -802,24 +810,36 @@ export const DriverRegistrationsView: React.FC = () => {
 
         {/* 4. Bottom RENNORGANISATION Card */}
         <div className="rounded-xl border border-[#143C48] bg-[#07141A] p-5 sm:p-6 space-y-5">
-          <div className="space-y-1.5">
-            <h2 className="font-display text-lg sm:text-xl font-bold tracking-wider text-[#22D3EE]">
-              RENNORGANISATION
-            </h2>
-            <div className="text-sm text-slate-300 space-y-0.5">
-              <div>
-                Lobby-Host:{' '}
-                <span className="text-white font-medium">
-                  {activeOrg.lobbyHost || 'Noch nicht festgelegt'}
-                </span>
-              </div>
-              <div>
-                Alternativ-Host:{' '}
-                <span className="text-white font-medium">
-                  {activeOrg.altHost || 'Noch nicht festgelegt'}
-                </span>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1.5">
+              <h2 className="font-display text-lg sm:text-xl font-bold tracking-wider text-[#22D3EE]">
+                RENNORGANISATION
+              </h2>
+              <div className="text-sm text-slate-300 space-y-0.5">
+                <div>
+                  Lobby-Host:{' '}
+                  <span className="text-white font-medium">
+                    {activeOrg.lobbyHost || 'Noch nicht festgelegt'}
+                  </span>
+                </div>
+                <div>
+                  Lobby-Ersatz:{' '}
+                  <span className="text-white font-medium">
+                    {activeOrg.altHost || 'Noch nicht festgelegt'}
+                  </span>
+                </div>
               </div>
             </div>
+            {canManageRacesAndPenalties && (
+              <button
+                type="button"
+                onClick={openOrgEditor}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#06B6D4]/45 bg-[#06B6D4]/12 text-[#22D3EE] hover:bg-[#06B6D4]/22 transition-colors cursor-pointer shrink-0"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Host &amp; Streamer bearbeiten</span>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-2 border-t border-white/[0.06]">
