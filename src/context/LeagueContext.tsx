@@ -6,9 +6,12 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
+  orderBy,
   query,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -78,9 +81,19 @@ import {
   Team,
   UserAccount,
   UserRole,
+  VisitDayStat,
 } from '../lib/types';
 
 const STORAGE_KEY = 'racehub_state_v25';
+const VISIT_DAY_STORAGE_KEY = 'racehub_visit_day_v1';
+
+function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 function normalizeSettings(raw?: LeagueSettings): LeagueSettings {
   if (!raw) return INITIAL_SETTINGS;
@@ -498,6 +511,11 @@ interface LeagueContextValue {
     discordName: string;
   }) => Promise<void>;
 
+  // Admin-only Visitor Statistics
+  visitDays: VisitDayStat[];
+  visitStatsLoading: boolean;
+  refreshVisitStats: () => Promise<void>;
+
   // Toast Feedback
   toasts: ToastMessage[];
   pushToast: (text: string, tone?: 'cyan' | 'gold' | 'red') => void;
@@ -541,6 +559,8 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [cloudSynced, setCloudSynced] = useState(false);
   const [userAccounts, setUserAccounts] = useState<UserAccount[]>([]);
   const [currentUserAccount, setCurrentUserAccount] = useState<UserAccount | null>(null);
+  const [visitDays, setVisitDays] = useState<VisitDayStat[]>([]);
+  const [visitStatsLoading, setVisitStatsLoading] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const pendingSeasonCloudSyncRef = useRef<Season[]>([]);
   const didSyncSeasonMigrationRef = useRef(false);
@@ -548,6 +568,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const pendingDriverRemovalsCloudSyncRef = useRef<string[]>([]);
   const didSyncDriverMigrationRef = useRef(false);
   const didAutoResetS03LicensesRef = useRef(false);
+  const didRecordVisitRef = useRef(false);
 
   const pushToast = useCallback((text: string, tone: 'cyan' | 'gold' | 'red' = 'cyan') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -592,11 +613,27 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const now = new Date().toISOString();
       if (snap.exists()) {
         const acc = snap.data() as UserAccount;
-        setCurrentUserAccount(acc);
-        setRole(isBootstrap ? 'admin' : acc.role);
-        setActiveDriverId(acc.role === 'driver' && acc.linkedDriverId ? acc.linkedDriverId : null);
-        setActiveTeamId(acc.role === 'team_principal' && acc.linkedTeamId ? acc.linkedTeamId : null);
-        return acc;
+        let resolvedAcc = acc;
+        if (fbUser.emailVerified) {
+          try {
+            const seenKey = `racehub_last_seen_${fbUser.uid}`;
+            const lastPing = Number(localStorage.getItem(seenKey) || '0');
+            if (!lastPing || Date.now() - lastPing > 30 * 60 * 1000) {
+              localStorage.setItem(seenKey, String(Date.now()));
+              resolvedAcc = { ...acc, lastSeenAt: now, updatedAt: now };
+              void updateDoc(ref, { lastSeenAt: now, updatedAt: now }).catch(() => {
+                // ignore transient network errors on lastSeenAt ping
+              });
+            }
+          } catch {
+            // ignore storage errors
+          }
+        }
+        setCurrentUserAccount(resolvedAcc);
+        setRole(isBootstrap ? 'admin' : resolvedAcc.role);
+        setActiveDriverId(resolvedAcc.role === 'driver' && resolvedAcc.linkedDriverId ? resolvedAcc.linkedDriverId : null);
+        setActiveTeamId(resolvedAcc.role === 'team_principal' && resolvedAcc.linkedTeamId ? resolvedAcc.linkedTeamId : null);
+        return resolvedAcc;
       }
       if (!fbUser.emailVerified) {
         setRole('visitor');
@@ -613,6 +650,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         eaName: '',
         psnName: '',
         discordName: '',
+        lastSeenAt: now,
         createdAt: now,
         updatedAt: now,
       };
@@ -643,6 +681,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else {
         setCurrentUserAccount(null);
         setUserAccounts([]);
+        setVisitDays([]);
       }
     });
 
@@ -824,11 +863,68 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [isCloudAdmin, cloudConnected]);
 
+  const refreshVisitStats = useCallback(async () => {
+    if (!isCloudAdmin || !cloudConnected) return;
+    setVisitStatsLoading(true);
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'visitDays'), orderBy('date', 'desc'), limit(90))
+      );
+      const list = snap.docs
+        .map((d) => d.data() as VisitDayStat)
+        .filter((v) => typeof v?.date === 'string' && typeof v?.visits === 'number');
+      setVisitDays(list);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'visitDays');
+    } finally {
+      setVisitStatsLoading(false);
+    }
+  }, [isCloudAdmin, cloudConnected]);
+
   useEffect(() => {
     if (isCloudAdmin && cloudConnected) {
       void refreshUserAccounts();
+      void refreshVisitStats();
     }
-  }, [isCloudAdmin, cloudConnected, refreshUserAccounts]);
+  }, [isCloudAdmin, cloudConnected, refreshUserAccounts, refreshVisitStats]);
+
+  // Anonymous 1x/day visit tracking (skips signed-in admins so admin checks don't skew counts)
+  useEffect(() => {
+    if (!authReady || !cloudConnected || didRecordVisitRef.current) return;
+    // If a non-bootstrap user is signed in, wait until their account role loads before deciding
+    if (user && user.email !== ADMIN_EMAIL && !currentUserAccount) return;
+    const isAdminUser = Boolean(
+      user && (user.email === ADMIN_EMAIL || currentUserAccount?.role === 'admin')
+    );
+    if (isAdminUser) {
+      didRecordVisitRef.current = true;
+      return;
+    }
+    const today = getTodayDateKey();
+    try {
+      if (localStorage.getItem(VISIT_DAY_STORAGE_KEY) === today) {
+        didRecordVisitRef.current = true;
+        return;
+      }
+      localStorage.setItem(VISIT_DAY_STORAGE_KEY, today);
+    } catch {
+      // ignore storage errors
+    }
+    didRecordVisitRef.current = true;
+    const now = new Date().toISOString();
+    void setDoc(
+      doc(db, 'visitDays', today),
+      {
+        date: today,
+        visits: increment(1),
+        signedInVisits: increment(user ? 1 : 0),
+        updatedAt: now,
+      },
+      { merge: true }
+    ).catch(() => {
+      // silently ignore offline/blocked writes
+    });
+  }, [authReady, cloudConnected, user, currentUserAccount]);
 
   // Persist one-time season status migration (03/26 -> active, 02/26 -> archived) to Firestore when admin is signed in
   useEffect(() => {
@@ -4112,6 +4208,9 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         assignUserRole,
         deleteUserAccount,
         updateOwnProfileIds,
+        visitDays,
+        visitStatsLoading,
+        refreshVisitStats,
         toasts,
         pushToast,
         dismissToast,

@@ -253,10 +253,23 @@
         "eaName": { "type": "string", "maxLength": 64 },
         "psnName": { "type": "string", "maxLength": 64 },
         "discordName": { "type": "string", "maxLength": 64 },
+        "lastSeenAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["uid", "email", "displayName", "role", "status", "linkedDriverId", "linkedTeamId", "createdAt", "updatedAt"]
+    },
+    "VisitDayStat": {
+      "title": "VisitDayStat",
+      "description": "Anonymous daily site visit counter readable only by admins.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "visits": { "type": "number" },
+        "signedInVisits": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["date", "visits", "signedInVisits", "updatedAt"]
     }
   },
   "firestore": {
@@ -272,6 +285,7 @@
     "/settings/league": { "schema": "LeagueSettings", "description": "Current active league settings." },
     "/settingsHistory/{versionId}": { "schema": "SettingsHistoryEntry", "description": "Immutable changelog of realistic performance settings." },
     "/users/{userId}/private/info": { "schema": "UserPrivateInfo", "description": "Isolated private user account mapping." },
-    "/userAccounts/{userId}": { "schema": "UserAccount", "description": "Registered user accounts with PII restricted to owner/admin and roles editable only by admins." }
+    "/userAccounts/{userId}": { "schema": "UserAccount", "description": "Registered user accounts with PII restricted to owner/admin and roles editable only by admins." },
+    "/visitDays/{dateKey}": { "schema": "VisitDayStat", "description": "Anonymous daily visit counters; write-only +1 increments for visitors, read/delete strictly admin-only." }
   }
 }

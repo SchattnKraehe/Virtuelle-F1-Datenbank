@@ -230,9 +230,13 @@ service cloud.firestore {
         data.email is string && data.email.size() <= 160;
     }
 
+    function isValidDateKey(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     function isValidUserAccount(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'linkedDriverId', 'linkedTeamId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'linkedDriverId', 'linkedTeamId', 'eaName', 'psnName', 'discordName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'linkedDriverId', 'linkedTeamId', 'eaName', 'psnName', 'discordName', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
         isValidRegId(data.uid) &&
         data.email is string && data.email.size() <= 160 &&
         data.displayName is string && data.displayName.size() <= 80 &&
@@ -243,6 +247,7 @@ service cloud.firestore {
         (!('eaName' in data) || (data.eaName is string && data.eaName.size() <= 64)) &&
         (!('psnName' in data) || (data.psnName is string && data.psnName.size() <= 64)) &&
         (!('discordName' in data) || (data.discordName is string && data.discordName.size() <= 64)) &&
+        (!('lastSeenAt' in data) || (data.lastSeenAt is string && data.lastSeenAt.size() <= 64)) &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         data.updatedAt is string && data.updatedAt.size() <= 64;
     }
@@ -397,10 +402,32 @@ service cloud.firestore {
           (
             isVerified() &&
             isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'eaName', 'psnName', 'discordName', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'eaName', 'psnName', 'discordName', 'lastSeenAt', 'updatedAt'])
           )
         );
       allow delete: if isValidRegId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // Anonymous daily visit counters: strictly admin-readable, visitors can only increment by +1
+    match /visitDays/{dateKey} {
+      allow get, list: if isAdmin();
+      allow create: if isValidDateKey(dateKey) &&
+        incoming().keys().hasAll(['date', 'visits', 'signedInVisits', 'updatedAt']) &&
+        incoming().keys().hasOnly(['date', 'visits', 'signedInVisits', 'updatedAt']) &&
+        incoming().date == dateKey &&
+        incoming().visits == 1 &&
+        (incoming().signedInVisits == 0 || incoming().signedInVisits == 1) &&
+        incoming().updatedAt is string && incoming().updatedAt.size() <= 64;
+      allow update: if isValidDateKey(dateKey) &&
+        incoming().keys().hasAll(['date', 'visits', 'signedInVisits', 'updatedAt']) &&
+        incoming().keys().hasOnly(['date', 'visits', 'signedInVisits', 'updatedAt']) &&
+        incoming().date == existing().date &&
+        incoming().visits is number &&
+        incoming().visits == existing().visits + 1 &&
+        incoming().signedInVisits is number &&
+        (incoming().signedInVisits == existing().signedInVisits || incoming().signedInVisits == existing().signedInVisits + 1) &&
+        incoming().updatedAt is string && incoming().updatedAt.size() <= 64;
+      allow delete: if isAdmin() && isValidDateKey(dateKey);
     }
   }
 }

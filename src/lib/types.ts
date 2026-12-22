@@ -336,7 +336,15 @@ export interface UserAccount {
   eaName?: string;
   psnName?: string;
   discordName?: string;
+  lastSeenAt?: string;
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface VisitDayStat {
+  date: string; // YYYY-MM-DD
+  visits: number;
+  signedInVisits: number;
   updatedAt: string;
 }
 

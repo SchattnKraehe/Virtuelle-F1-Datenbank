@@ -1,11 +1,42 @@
-import React, { useEffect, useState } from 'react';
-import { CloudUpload, Lock, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2, Upload, Users, Wallet } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Clock, CloudUpload, Eye, Lock, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2, Upload, Users, Wallet } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
 import { formatCurrency, formatDateDE, resolvePublicUrl } from '../lib/calculations';
 import { compressImageFile } from '../lib/imageUtils';
 import { DEFAULT_LEAGUE_LOGO_URL } from '../lib/seedData';
 import { FinanceCategory, Season, SeasonStatus, UserRole } from '../lib/types';
 import { ModalShell, SectionHeader, TeamColorBar } from './SharedUI';
+
+const ROLE_LABELS_DE: Record<UserRole, string> = {
+  visitor: 'Besucher',
+  driver: 'Fahrer',
+  team_principal: 'Teamchef',
+  league_director: 'Ligaleiter',
+  admin: 'Admin',
+};
+
+function toLocalDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatLastSeenDE(iso?: string): string {
+  if (!iso) return 'Noch nicht erfasst';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  const now = new Date();
+  const todayKey = toLocalDateKey(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = toLocalDateKey(yesterday);
+  const dtKey = toLocalDateKey(dt);
+  const timeStr = dt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (dtKey === todayKey) return `Heute, ${timeStr}`;
+  if (dtKey === yesterdayKey) return `Gestern, ${timeStr}`;
+  return `${formatDateDE(dtKey)}, ${timeStr}`;
+}
 
 export const SettingsAndSeasonsView: React.FC = () => {
   const {
@@ -35,6 +66,9 @@ export const SettingsAndSeasonsView: React.FC = () => {
     refreshUserAccounts,
     assignUserRole,
     deleteUserAccount,
+    visitDays,
+    visitStatsLoading,
+    refreshVisitStats,
     setLoginModalOpen,
     setRoute,
     hasPaidLicenseForSeason,
@@ -43,6 +77,56 @@ export const SettingsAndSeasonsView: React.FC = () => {
     reactivateDriver,
     adjustDiv2MarketValuesTo75Pct,
   } = useLeague();
+
+  const visitSummary = useMemo(() => {
+    const byDate = new Map(visitDays.map((v) => [v.date, v]));
+    const now = new Date();
+    const todayKey = toLocalDateKey(now);
+    const todayEntry = byDate.get(todayKey);
+
+    const last14: Array<{ date: string; shortLabel: string; visits: number; signedInVisits: number; isToday: boolean }> = [];
+    let last7Visits = 0;
+    let last30Visits = 0;
+
+    for (let offset = 29; offset >= 0; offset -= 1) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - offset);
+      const key = toLocalDateKey(d);
+      const entry = byDate.get(key);
+      const visits = entry?.visits ?? 0;
+      last30Visits += visits;
+      if (offset < 7) last7Visits += visits;
+      if (offset < 14) {
+        const [, mm, dd] = key.split('-');
+        last14.push({
+          date: key,
+          shortLabel: `${dd}.${mm}`,
+          visits,
+          signedInVisits: entry?.signedInVisits ?? 0,
+          isToday: offset === 0,
+        });
+      }
+    }
+
+    const totalVisits = visitDays.reduce((acc, v) => acc + (v.visits || 0), 0);
+    const max14 = Math.max(1, ...last14.map((d) => d.visits));
+
+    const recentAccounts = [...userAccounts]
+      .filter((acc) => Boolean(acc.lastSeenAt))
+      .sort((a, b) => (b.lastSeenAt || '').localeCompare(a.lastSeenAt || ''))
+      .slice(0, 10);
+
+    return {
+      todayVisits: todayEntry?.visits ?? 0,
+      todaySignedIn: todayEntry?.signedInVisits ?? 0,
+      last7Visits,
+      last30Visits,
+      totalVisits,
+      last14,
+      max14,
+      recentAccounts,
+    };
+  }, [visitDays, userAccounts]);
 
   const [leagueNameDraft, setLeagueNameDraft] = useState(settings.leagueName || 'RACEHUB');
   const [leagueLogoDraft, setLeagueLogoDraft] = useState(
@@ -341,6 +425,149 @@ export const SettingsAndSeasonsView: React.FC = () => {
         </section>
       )}
 
+      {/* 0b. BESUCHER & AKTIVITÄT (STRENG NUR ADMIN) */}
+      {isAdminMode && isCloudAdmin && (
+        <section className="rounded-xl bg-[#12161E] border border-white/8 p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/8">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-white flex items-center gap-2.5">
+                <Eye className="w-5 h-5 text-[#22D3EE]" />
+                <span>Besucher &amp; Aktivität</span>
+                <span className="font-mono text-[11px] font-medium px-2 py-0.5 rounded bg-[#0A0D12] border border-white/10 text-slate-400">
+                  Nur Admin
+                </span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Anonyme Tagesbesuche (max. 1× pro Gerät &amp; Tag; eigene angemeldete Admin-Besuche werden nicht mitgezählt) sowie zuletzt aktive Konten.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={visitStatsLoading}
+              onClick={() => {
+                void refreshVisitStats();
+                void refreshUserAccounts();
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-white/12 text-slate-200 hover:text-white hover:border-[#06B6D4]/50 disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${visitStatsLoading ? 'animate-spin' : ''}`} />
+              <span>Aktualisieren</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-lg bg-[#0A0D12] border border-white/8 p-4">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">Heute</div>
+              <div className="font-mono text-2xl font-bold text-[#EAB308] mt-1">
+                {visitSummary.todayVisits}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {visitSummary.todaySignedIn > 0
+                  ? `davon ${visitSummary.todaySignedIn} angemeldet`
+                  : 'Besuche heute'}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-[#0A0D12] border border-white/8 p-4">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">Letzte 7 Tage</div>
+              <div className="font-mono text-2xl font-bold text-[#22D3EE] mt-1">
+                {visitSummary.last7Visits}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Tagesbesuche gesamt</div>
+            </div>
+
+            <div className="rounded-lg bg-[#0A0D12] border border-white/8 p-4">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">Letzte 30 Tage</div>
+              <div className="font-mono text-2xl font-bold text-white mt-1">
+                {visitSummary.last30Visits}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Tagesbesuche gesamt</div>
+            </div>
+
+            <div className="rounded-lg bg-[#0A0D12] border border-white/8 p-4">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">Gesamt (90 Tage)</div>
+              <div className="font-mono text-2xl font-bold text-slate-200 mt-1">
+                {visitSummary.totalVisits}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {visitDays.length} {visitDays.length === 1 ? 'Tag' : 'Tage'} erfasst
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-[#0A0D12] border border-white/8 p-4">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <span className="text-xs font-medium text-slate-300">Verlauf der letzten 14 Tage</span>
+              <span className="text-[11px] font-mono text-slate-500">
+                Gelb = Heute · Cyan = Vortage
+              </span>
+            </div>
+            <div className="grid grid-cols-14 gap-1.5 items-end h-28 pt-5">
+              {visitSummary.last14.map((day) => {
+                const heightPct = day.visits > 0 ? Math.max(12, Math.round((day.visits / visitSummary.max14) * 100)) : 4;
+                return (
+                  <div
+                    key={day.date}
+                    title={`${formatDateDE(day.date)}: ${day.visits} ${day.visits === 1 ? 'Besuch' : 'Besuche'}${day.signedInVisits > 0 ? ` (${day.signedInVisits} angemeldet)` : ''}`}
+                    className="flex flex-col items-center justify-end h-full gap-1 min-w-0"
+                  >
+                    <span className="font-mono text-[10px] text-slate-400 leading-none h-3">
+                      {day.visits > 0 ? day.visits : ''}
+                    </span>
+                    <div className="w-full flex-1 flex items-end">
+                      <div
+                        className={`w-full rounded-t transition-all ${
+                          day.visits === 0
+                            ? 'bg-white/6'
+                            : day.isToday
+                            ? 'bg-[#EAB308]'
+                            : 'bg-[#06B6D4]/80 hover:bg-[#22D3EE]'
+                        }`}
+                        style={{ height: `${heightPct}%` }}
+                      />
+                    </div>
+                    <span className="font-mono text-[9px] text-slate-500 leading-none truncate w-full text-center">
+                      {day.shortLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-[#0A0D12] border border-white/8 p-4 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
+              <Clock className="w-3.5 h-3.5 text-[#22D3EE]" />
+              <span>Zuletzt online (angemeldete Benutzer)</span>
+            </div>
+            {visitSummary.recentAccounts.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Noch keine Aktivität aufgezeichnet – sobald sich registrierte Nutzer das nächste Mal einloggen oder die Seite öffnen, erscheinen sie hier mit Zeitstempel.
+              </p>
+            ) : (
+              <div className="divide-y divide-white/6">
+                {visitSummary.recentAccounts.map((acc) => (
+                  <div key={acc.uid} className="py-2 flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-medium text-white truncate">{acc.displayName}</span>
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 shrink-0">
+                        {ROLE_LABELS_DE[acc.role]}
+                      </span>
+                      {user?.uid === acc.uid && (
+                        <span className="text-[11px] text-slate-500">(Du)</span>
+                      )}
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-300 shrink-0">
+                      {formatLastSeenDE(acc.lastSeenAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* 0. BENUTZER & ROLLENVERWALTUNG (ADMIN) */}
       <section className="rounded-xl bg-[#12161E] border border-white/8 p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/8">
@@ -425,6 +652,7 @@ export const SettingsAndSeasonsView: React.FC = () => {
                     </div>
                     <div className="text-xs text-slate-400 truncate mt-0.5">
                       {acc.email} · Registriert am {formatDateDE(acc.createdAt.slice(0, 10))}
+                      {acc.lastSeenAt && ` · Zuletzt online: ${formatLastSeenDE(acc.lastSeenAt)}`}
                     </div>
                     {(acc.eaName || acc.psnName || acc.discordName) && (
                       <div className="flex flex-wrap items-center gap-1.5 mt-1.5 font-mono text-[11px]">
