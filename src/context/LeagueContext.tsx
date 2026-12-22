@@ -1479,11 +1479,23 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
       const cleanNumber = Math.max(0, Math.min(999, Math.round(Number(driver.number) || 0)));
+      const cleanEa = (driver.eaName ?? '').trim().slice(0, 64);
+      const cleanPsn = (driver.psnName ?? '').trim().slice(0, 64);
+      const cleanDc = (driver.discordName ?? '').trim().slice(0, 64);
+      const cleanBirthDate = (driver.birthDate ?? '').trim().slice(0, 16);
+      const cleanF1Since = (driver.f1Since ?? '').trim().slice(0, 32);
       const updated: Driver = {
         ...driver,
         number: cleanNumber,
         teamId: normalizedTeamId,
         status: normalizedStatus,
+        eaName: cleanEa,
+        psnName: cleanPsn,
+        discordName: cleanDc,
+        showGamertagsOnProfile: Boolean(driver.showGamertagsOnProfile),
+        birthDate: cleanBirthDate,
+        showBirthdayOnProfile: Boolean(driver.showBirthdayOnProfile),
+        f1Since: cleanF1Since,
         updatedAt: new Date().toISOString(),
       };
       const existingDriver = drivers.find((d) => d.id === updated.id);
@@ -1526,6 +1538,13 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               displayImageMode: updated.displayImageMode ?? 'helmet',
               dna: updated.dna,
               strength: updated.strength,
+              eaName: cleanEa,
+              psnName: cleanPsn,
+              discordName: cleanDc,
+              showGamertagsOnProfile: Boolean(updated.showGamertagsOnProfile),
+              birthDate: cleanBirthDate,
+              showBirthdayOnProfile: Boolean(updated.showBirthdayOnProfile),
+              f1Since: cleanF1Since,
               isBlankProfile: false,
               updatedAt: updated.updatedAt,
             },
@@ -3816,7 +3835,14 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const driverWrites: Driver[] = [];
       const nextDrivers = drivers.map((d) => {
         if (nextRole === 'driver' && d.id === nextDriverId) {
-          const nextDrv = { ...d, ownerUid: uid, updatedAt: now };
+          const nextDrv: Driver = {
+            ...d,
+            ownerUid: uid,
+            eaName: d.eaName || existing.eaName || '',
+            psnName: d.psnName || existing.psnName || '',
+            discordName: d.discordName || existing.discordName || '',
+            updatedAt: now,
+          };
           driverWrites.push(nextDrv);
           return nextDrv;
         }
@@ -3946,9 +3972,37 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           handleFirestoreError(err, OperationType.UPDATE, `userAccounts/${user.uid}`);
         }
       }
+
+      const linkedDrv = drivers.find((d) => d.ownerUid === user.uid);
+      if (linkedDrv) {
+        const nextDrv: Driver = {
+          ...linkedDrv,
+          eaName: cleanEa,
+          psnName: cleanPsn,
+          discordName: cleanDc,
+          updatedAt: now,
+        };
+        setDrivers((prev) => prev.map((d) => (d.id === linkedDrv.id ? nextDrv : d)));
+        if (cloudConnected && user.emailVerified) {
+          try {
+            await setDoc(
+              doc(db, 'drivers', linkedDrv.id),
+              {
+                eaName: cleanEa,
+                psnName: cleanPsn,
+                discordName: cleanDc,
+                updatedAt: now,
+              },
+              { merge: true }
+            );
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, `drivers/${linkedDrv.id}`);
+          }
+        }
+      }
       pushToast('Spieler-IDs (EA / PlayStation / Discord) gespeichert', 'cyan');
     },
-    [user, currentUserAccount, role, cloudConnected, pushToast]
+    [user, currentUserAccount, role, drivers, cloudConnected, pushToast]
   );
 
   const resetDemoData = useCallback(() => {

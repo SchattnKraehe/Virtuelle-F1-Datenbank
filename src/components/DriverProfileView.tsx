@@ -2,8 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Cake,
   Coins,
   FileText,
+  Flag,
+  Gamepad2,
   Pencil,
   Plus,
   ShieldCheck,
@@ -31,6 +34,7 @@ import {
   formatCurrency,
   formatDateDE,
   getCountryNameByCode,
+  getDriverBirthdayInfo,
   getDriverDisplayTeam,
   getTeamDivisionDrivers,
   MAX_DRIVERS_PER_TEAM_PER_DIVISION,
@@ -244,6 +248,23 @@ export const DriverProfileView: React.FC<{
       }),
     [drivers, driver.id, draft.division, hasMultipleDivisions]
   );
+
+  const birthdayInfo = useMemo(
+    () => getDriverBirthdayInfo(driver.birthDate),
+    [driver.birthDate]
+  );
+
+  const visibleGamertags = useMemo(() => {
+    if (!driver.showGamertagsOnProfile) return [];
+    const items: Array<{ label: string; value: string; accent: string }> = [];
+    if (driver.eaName?.trim()) items.push({ label: 'EA', value: driver.eaName.trim(), accent: 'text-slate-200' });
+    if (driver.psnName?.trim()) items.push({ label: 'PSN', value: driver.psnName.trim(), accent: 'text-[#93C5FD]' });
+    if (driver.discordName?.trim()) items.push({ label: 'Discord', value: driver.discordName.trim(), accent: 'text-[#22D3EE]' });
+    return items;
+  }, [driver.showGamertagsOnProfile, driver.eaName, driver.psnName, driver.discordName]);
+
+  const showPublicBirthday = Boolean(driver.showBirthdayOnProfile && birthdayInfo);
+  const f1SinceText = driver.f1Since?.trim() || '';
 
   const handleOpenEdit = () => {
     setDraft({ ...driver });
@@ -498,6 +519,42 @@ export const DriverProfileView: React.FC<{
                 </>
               )}
             </div>
+            {(f1SinceText || visibleGamertags.length > 0 || showPublicBirthday) && (
+              <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                {f1SinceText && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md bg-white/[0.04] border border-white/10 text-slate-200">
+                    <Flag className="w-3 h-3 text-[#22D3EE] shrink-0" />
+                    <span>F1 seit {f1SinceText}</span>
+                  </span>
+                )}
+                {showPublicBirthday && birthdayInfo && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md border ${
+                      birthdayInfo.isToday
+                        ? 'bg-[#EAB308]/20 border-[#EAB308]/55 text-[#FDE047]'
+                        : 'bg-white/[0.04] border-white/10 text-slate-200'
+                    }`}
+                  >
+                    <Cake className="w-3 h-3 text-[#FACC15] shrink-0" />
+                    <span>
+                      {birthdayInfo.isToday
+                        ? `Heute Geburtstag! (${birthdayInfo.formattedShort}${birthdayInfo.turningAge ? ` · ${birthdayInfo.turningAge} J.` : ''})`
+                        : `Geburtstag: ${birthdayInfo.formattedFull}`}
+                    </span>
+                  </span>
+                )}
+                {visibleGamertags.map((tag) => (
+                  <span
+                    key={tag.label}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-md bg-[#060A0E] border border-white/10 text-slate-300"
+                  >
+                    <Gamepad2 className="w-3 h-3 text-slate-500 shrink-0" />
+                    <span className="text-slate-500 font-sans">{tag.label}:</span>
+                    <span className={tag.accent}>{tag.value}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1277,6 +1334,126 @@ export const DriverProfileView: React.FC<{
                 </select>
               </div>
             )}
+          </div>
+
+          {/* Optional Personal Info & Gaming IDs */}
+          <div className="pt-4 border-t border-white/[0.08] space-y-4">
+            <div>
+              <div className="text-xs font-semibold text-white">
+                Persönliche Angaben &amp; Gaming-IDs (freiwillig)
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Alle Angaben in diesem Bereich sind optional. Gaming-IDs und Geburtstag erscheinen nur öffentlich, wenn du den jeweiligen Haken setzt.
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">EA-Name (optional)</label>
+                <input
+                  maxLength={64}
+                  value={draft.eaName ?? ''}
+                  onChange={(e) => setDraft({ ...draft, eaName: e.target.value })}
+                  placeholder="z. B. EA_Spieler"
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white focus:outline-none focus:border-[#06B6D4]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">PSN-Name (optional)</label>
+                <input
+                  maxLength={64}
+                  value={draft.psnName ?? ''}
+                  onChange={(e) => setDraft({ ...draft, psnName: e.target.value })}
+                  placeholder="z. B. PSN_ID"
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white focus:outline-none focus:border-[#06B6D4]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Discord-Name (optional)</label>
+                <input
+                  maxLength={64}
+                  value={draft.discordName ?? ''}
+                  onChange={(e) => setDraft({ ...draft, discordName: e.target.value })}
+                  placeholder="z. B. spielername"
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white focus:outline-none focus:border-[#06B6D4]"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer select-none rounded-lg bg-[#060A0E] border border-white/[0.07] px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.showGamertagsOnProfile)}
+                onChange={(e) =>
+                  setDraft({ ...draft, showGamertagsOnProfile: e.target.checked })
+                }
+                className="accent-[#06B6D4] mt-0.5 shrink-0"
+              />
+              <span>
+                <strong className="text-white">EA-, PSN- &amp; Discord-Namen öffentlich im Profil anzeigen</strong>
+                <span className="block text-[11px] text-slate-400 mt-0.5">
+                  Ohne Haken bleiben diese Namen für andere Besucher ausgeblendet.
+                </span>
+              </span>
+            </label>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Fährt F1 seit (optional)
+                </label>
+                <input
+                  maxLength={32}
+                  value={draft.f1Since ?? ''}
+                  onChange={(e) => setDraft({ ...draft, f1Since: e.target.value })}
+                  placeholder="z. B. 2019 oder F1 2020"
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white focus:outline-none focus:border-[#06B6D4]"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs text-slate-400">
+                    Geburtsdatum (freiwillig)
+                  </label>
+                  {draft.birthDate && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft({ ...draft, birthDate: '', showBirthdayOnProfile: false })
+                      }
+                      className="text-[11px] text-slate-400 hover:text-[#FCA5A5] cursor-pointer"
+                    >
+                      Entfernen
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="date"
+                  value={draft.birthDate ?? ''}
+                  onChange={(e) => setDraft({ ...draft, birthDate: e.target.value })}
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white font-mono focus:outline-none focus:border-[#06B6D4]"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer select-none rounded-lg bg-[#060A0E] border border-white/[0.07] px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.showBirthdayOnProfile)}
+                onChange={(e) =>
+                  setDraft({ ...draft, showBirthdayOnProfile: e.target.checked })
+                }
+                className="accent-[#EAB308] mt-0.5 shrink-0"
+              />
+              <span>
+                <strong className="text-white">
+                  Geburtstag öffentlich anzeigen &amp; automatisch auf dem Dashboard gratulieren
+                </strong>
+                <span className="block text-[11px] text-slate-400 mt-0.5">
+                  Freiwillig — nur mit Haken erinnert die Seite an deinen Geburtstag und zeigt am Tag selbst einen Glückwunsch-Banner.
+                </span>
+              </span>
+            </label>
           </div>
 
           {/* Display Mode & Uploads */}

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Calendar, CheckCircle2, ChevronRight, Clock, Crown, MapPin, TrendingUp, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Cake, Calendar, CheckCircle2, ChevronRight, Clock, Crown, MapPin, Sparkles, TrendingUp, Trophy, Users } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
 import {
   countryCodeToFlag,
@@ -8,6 +8,7 @@ import {
   formatDateTimeDE,
   formatMarketValue,
   getConstructorStandings,
+  getDriverBirthdayInfo,
   getDriverStandings,
   isDriverActiveInSeason,
   isPastRegistrationDeadline,
@@ -247,8 +248,117 @@ export const DashboardView: React.FC = () => {
     ? activeSeason.divisionNames[(effectiveDivision ?? 1) - 1] ?? `Division ${effectiveDivision ?? 1}`
     : 'Gesamtwertung';
 
+  // Automatic Birthday Celebrations & 7-Day Reminders (strictly opt-in via showBirthdayOnProfile)
+  const { todayBirthdays, upcomingBirthdays } = useMemo(() => {
+    const todayList: Array<{ driver: (typeof drivers)[number]; info: NonNullable<ReturnType<typeof getDriverBirthdayInfo>> }> = [];
+    const upcomingList: Array<{ driver: (typeof drivers)[number]; info: NonNullable<ReturnType<typeof getDriverBirthdayInfo>> }> = [];
+    drivers.forEach((drv) => {
+      if (drv.archived || !drv.showBirthdayOnProfile || !drv.birthDate) return;
+      const info = getDriverBirthdayInfo(drv.birthDate);
+      if (!info) return;
+      if (info.isToday) {
+        todayList.push({ driver: drv, info });
+      } else if (info.daysUntil >= 1 && info.daysUntil <= 7) {
+        upcomingList.push({ driver: drv, info });
+      }
+    });
+    upcomingList.sort((a, b) => a.info.daysUntil - b.info.daysUntil || a.driver.name.localeCompare(b.driver.name));
+    return { todayBirthdays: todayList, upcomingBirthdays: upcomingList };
+  }, [drivers]);
+
   return (
     <div className="space-y-8">
+      {/* 0. Automatic Birthday Celebration Banner & Upcoming Reminders */}
+      {todayBirthdays.length > 0 && (
+        <section className="relative overflow-hidden rounded-xl border border-[#EAB308]/45 bg-gradient-to-r from-[#1A1508] via-[#12161E] to-[#081A20] p-5 sm:p-6">
+          <div
+            className="absolute -left-16 -top-16 w-64 h-64 rounded-full bg-[#EAB308]/12 blur-3xl pointer-events-none"
+            aria-hidden="true"
+          />
+          <div className="relative z-10 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#EAB308]/18 border border-[#EAB308]/45 flex items-center justify-center shrink-0">
+                  <Cake className="w-5 h-5 text-[#FACC15]" />
+                </div>
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#FDE047]">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Geburtstag im Fahrerfeld</span>
+                  </div>
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight">
+                    {todayBirthdays.length === 1
+                      ? `Happy Birthday, ${todayBirthdays[0].driver.name}!`
+                      : `Happy Birthday an unsere Geburtstagskinder!`}
+                  </h2>
+                </div>
+              </div>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-300 max-w-3xl">
+              Das gesamte Fahrerfeld gratuliert herzlich zum Geburtstag und wünscht alles Gute, Gesundheit und immer eine schnelle Runde auf der Strecke!
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {todayBirthdays.map(({ driver: bDriver, info }) => {
+                const bTeam = teams.find((t) => t.id === bDriver.teamId);
+                return (
+                  <button
+                    key={bDriver.id}
+                    type="button"
+                    onClick={() => openDriverProfile(bDriver.id)}
+                    className="flex items-center gap-3 p-3 rounded-xl bg-[#080C10]/85 border border-[#EAB308]/35 hover:border-[#FACC15] transition-colors text-left cursor-pointer"
+                  >
+                    <HelmetImage
+                      src={getDriverPortraitUrl(bDriver)}
+                      alt={bDriver.name}
+                      className="w-11 h-11 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <CountryFlag code={bDriver.countryCode} alt={bDriver.countryName} className="w-4 h-3" />
+                        <span className="font-semibold text-sm text-white truncate">{bDriver.name}</span>
+                        <span className="font-mono text-xs text-[#FDE047]">#{bDriver.number}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                        {bTeam ? bTeam.name : 'Free Agent'}
+                        {info.turningAge ? ` · wird heute ${info.turningAge} Jahre` : ` · ${info.formattedShort}`}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#FACC15] shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {upcomingBirthdays.length > 0 && (
+        <section className="rounded-xl bg-[#0D1318] border border-white/[0.08] px-4 py-3 flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#FACC15] shrink-0">
+            <Cake className="w-4 h-4" />
+            <span>Geburtstags-Erinnerung:</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {upcomingBirthdays.map(({ driver: uDriver, info }) => (
+              <button
+                key={uDriver.id}
+                type="button"
+                onClick={() => openDriverProfile(uDriver.id)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#080C10] border border-white/10 hover:border-[#EAB308]/50 text-xs text-slate-200 transition-colors cursor-pointer"
+              >
+                <CountryFlag code={uDriver.countryCode} alt={uDriver.countryName} className="w-4 h-2.5" />
+                <span className="font-medium text-white">{uDriver.name}</span>
+                <span className="text-slate-400 font-mono text-[11px]">
+                  {info.formattedShort} ({info.daysUntil === 1 ? 'morgen' : `in ${info.daysUntil} Tagen`})
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* 1. Hero Banner: Finished Season Top 3 FWM & KWM OR Next Upcoming Race with Track Layout & Countdown */}
       {isActiveSeasonFinished ? (
         <section className="relative overflow-hidden rounded-xl border border-white/10 bg-gradient-to-br from-[#0F141D] via-[#0B1018] to-[#080B10]">

@@ -102,7 +102,14 @@ service cloud.firestore {
         data.racecraft is number && data.racecraft >= 1 && data.racecraft <= 100 &&
         data.experience is number && data.experience >= 1 && data.experience <= 100 &&
         data.balance is number &&
-        (!('seasonRole' in data) || data.seasonRole in ['Stammfahrer', 'Ersatzfahrer', 'Nicht verfügbar']);
+        (!('seasonRole' in data) || data.seasonRole in ['Stammfahrer', 'Ersatzfahrer', 'Nicht verfügbar']) &&
+        (!('eaName' in data) || (data.eaName is string && data.eaName.size() <= 64)) &&
+        (!('psnName' in data) || (data.psnName is string && data.psnName.size() <= 64)) &&
+        (!('discordName' in data) || (data.discordName is string && data.discordName.size() <= 64)) &&
+        (!('showGamertagsOnProfile' in data) || data.showGamertagsOnProfile is bool) &&
+        (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 16)) &&
+        (!('showBirthdayOnProfile' in data) || data.showBirthdayOnProfile is bool) &&
+        (!('f1Since' in data) || (data.f1Since is string && data.f1Since.size() <= 32));
     }
 
     function isValidRace(data) {
@@ -266,7 +273,7 @@ service cloud.firestore {
           existing().ownerUid == request.auth.uid &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'number', 'countryCode', 'countryName', 'helmetUrl', 'avatarUrl', 'displayImageMode', 'dna', 'strength', 'isBlankProfile', 'updatedAt'
+            'name', 'number', 'countryCode', 'countryName', 'helmetUrl', 'avatarUrl', 'displayImageMode', 'dna', 'strength', 'eaName', 'psnName', 'discordName', 'showGamertagsOnProfile', 'birthDate', 'showBirthdayOnProfile', 'f1Since', 'isBlankProfile', 'updatedAt'
           ]) &&
           (!('avatarUrl' in incoming()) || (incoming().avatarUrl is string && incoming().avatarUrl.size() <= 150000)) &&
           (!('helmetUrl' in incoming()) || (incoming().helmetUrl is string && incoming().helmetUrl.size() <= 150000)) &&

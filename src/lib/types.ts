@@ -122,6 +122,13 @@ export interface Driver {
   extraTitles?: number; // optional historical FWM titles before archived seasons
   careerRacesOffset?: number; // optional historical races before archived seasons
   strength: string; // e.g. "Reifenmanagement"
+  eaName?: string; // optional EA ID
+  psnName?: string; // optional PSN ID
+  discordName?: string; // optional Discord Name
+  showGamertagsOnProfile?: boolean; // opt-in: EA/PSN/Discord im Profil öffentlich anzeigen
+  birthDate?: string; // optional YYYY-MM-DD
+  showBirthdayOnProfile?: boolean; // opt-in: Geburtstag im Profil & automatischer Glückwunsch auf dem Dashboard
+  f1Since?: string; // optional z. B. "2019" oder "F1 2020"
   balance: number; // current financial balance in EUR
   balanceBeforeSeason?: number; // Kontostand vor Saisonbeginn in EUR
   marketHistory: MarketHistoryPoint[];

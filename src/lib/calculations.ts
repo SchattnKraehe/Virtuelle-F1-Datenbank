@@ -822,3 +822,74 @@ export function rescaleMarketValues(
   });
 }
 
+export interface DriverBirthdayInfo {
+  birthDate: string;
+  day: number;
+  month: number;
+  year: number | null;
+  formattedShort: string; // e.g. "22.12."
+  formattedFull: string; // e.g. "22.12.1996" or "22.12."
+  isToday: boolean;
+  daysUntil: number; // 0 = today, 1 = tomorrow, ...
+  turningAge: number | null; // age reached on this/upcoming birthday
+}
+
+export function getDriverBirthdayInfo(
+  birthDate?: string,
+  referenceDate: Date = new Date()
+): DriverBirthdayInfo | null {
+  if (!birthDate) return null;
+  const trimmed = birthDate.trim();
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+  const today = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const currentYear = today.getFullYear();
+
+  const makeBirthdayForYear = (y: number) => {
+    // Handle Feb 29 on non-leap years gracefully -> Feb 28
+    const candidate = new Date(y, month - 1, day);
+    if (month === 2 && day === 29 && candidate.getMonth() !== 1) {
+      return new Date(y, 1, 28);
+    }
+    return candidate;
+  };
+
+  let nextBirthday = makeBirthdayForYear(currentYear);
+  if (nextBirthday.getTime() < today.getTime()) {
+    nextBirthday = makeBirthdayForYear(currentYear + 1);
+  }
+
+  const diffMs = nextBirthday.getTime() - today.getTime();
+  const daysUntil = Math.round(diffMs / (1000 * 60 * 60 * 24));
+  const isToday = daysUntil === 0;
+  const validYear = year >= 1920 && year <= currentYear ? year : null;
+  const turningAge = validYear !== null ? nextBirthday.getFullYear() - validYear : null;
+
+  const dd = String(day).padStart(2, '0');
+  const mm = String(month).padStart(2, '0');
+  const formattedShort = `${dd}.${mm}.`;
+  const formattedFull = validYear !== null ? `${dd}.${mm}.${validYear}` : formattedShort;
+
+  return {
+    birthDate: trimmed,
+    day,
+    month,
+    year: validYear,
+    formattedShort,
+    formattedFull,
+    isToday,
+    daysUntil,
+    turningAge: turningAge !== null && turningAge > 0 && turningAge < 120 ? turningAge : null,
+  };
+}
+
+

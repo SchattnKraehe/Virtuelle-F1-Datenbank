@@ -68,6 +68,13 @@
         "careerPhase": { "type": "string", "maxLength": 40 },
         "dna": { "type": "string", "maxLength": 80 },
         "strength": { "type": "string", "maxLength": 80 },
+        "eaName": { "type": "string", "maxLength": 64 },
+        "psnName": { "type": "string", "maxLength": 64 },
+        "discordName": { "type": "string", "maxLength": 64 },
+        "showGamertagsOnProfile": { "type": "boolean" },
+        "birthDate": { "type": "string", "maxLength": 16 },
+        "showBirthdayOnProfile": { "type": "boolean" },
+        "f1Since": { "type": "string", "maxLength": 32 },
         "balance": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
