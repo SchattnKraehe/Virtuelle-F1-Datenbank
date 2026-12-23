@@ -217,8 +217,11 @@ export const DashboardView: React.FC = () => {
     hasMultipleDivisions && selectedDivision !== 'all' ? selectedDivision : hasMultipleDivisions ? 1 : undefined;
 
   const driverStandings = useMemo(
-    () => getDriverStandings(activeSeason.id, races, drivers, teams, effectiveDivision, licenses, penalties).slice(0, 6),
-    [activeSeason.id, races, drivers, teams, effectiveDivision, licenses, penalties]
+    () =>
+      getDriverStandings(activeSeason.id, races, drivers, teams, effectiveDivision, licenses, penalties, {
+        archivedSeason: activeSeason.status === 'archived',
+      }).slice(0, 6),
+    [activeSeason.id, activeSeason.status, races, drivers, teams, effectiveDivision, licenses, penalties]
   );
 
   const constructorStandings = useMemo(

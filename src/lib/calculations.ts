@@ -83,7 +83,8 @@ export function getDriverStandings(
   teams: Team[],
   division?: number, // undefined => all divisions combined
   licenses?: License[],
-  penalties?: Penalty[]
+  penalties?: Penalty[],
+  options?: { archivedSeason?: boolean }
 ): DriverStandingRow[] {
   const relevantRaces = races
     .filter(
@@ -95,6 +96,7 @@ export function getDriverStandings(
     .sort((a, b) => a.round - b.round || a.date.localeCompare(b.date));
 
   const hasCompletedRacesInSeason = relevantRaces.length > 0;
+  const isArchivedSeason = Boolean(options?.archivedSeason);
 
   const map = new Map<
     string,
@@ -108,26 +110,32 @@ export function getDriverStandings(
       finishSum: number;
       ratingSum: number;
       lastTeamId: string;
+      teamRaceCounts: Record<string, number>;
+      teamPoints: Record<string, number>;
     }
   >();
 
-  // Initialize active drivers assigned to this division (drivers who actually raced in this season are always added below)
-  drivers.forEach((d) => {
-    if (!isDriverActiveInSeason(d)) return;
-    if (division === undefined || d.division === division) {
-      map.set(d.id, {
-        points: 0,
-        wins: 0,
-        podiums: 0,
-        poles: 0,
-        fastestLaps: 0,
-        races: 0,
-        finishSum: 0,
-        ratingSum: 0,
-        lastTeamId: '',
-      });
-    }
-  });
+  // Only pre-populate current active roster for non-archived seasons (archived seasons show strictly their actual participants)
+  if (!isArchivedSeason) {
+    drivers.forEach((d) => {
+      if (!isDriverActiveInSeason(d)) return;
+      if (division === undefined || d.division === division) {
+        map.set(d.id, {
+          points: 0,
+          wins: 0,
+          podiums: 0,
+          poles: 0,
+          fastestLaps: 0,
+          races: 0,
+          finishSum: 0,
+          ratingSum: 0,
+          lastTeamId: '',
+          teamRaceCounts: {},
+          teamPoints: {},
+        });
+      }
+    });
+  }
 
   relevantRaces.forEach((race) => {
     race.results.forEach((res) => {
@@ -142,6 +150,8 @@ export function getDriverStandings(
           finishSum: 0,
           ratingSum: 0,
           lastTeamId: '',
+          teamRaceCounts: {},
+          teamPoints: {},
         });
       }
       const stat = map.get(res.driverId)!;
@@ -149,13 +159,58 @@ export function getDriverStandings(
       stat.races += 1;
       stat.finishSum += res.finishPos;
       stat.ratingSum += res.performanceScore;
-      if (res.teamId) stat.lastTeamId = res.teamId;
+      if (res.teamId) {
+        stat.lastTeamId = res.teamId;
+        stat.teamRaceCounts[res.teamId] = (stat.teamRaceCounts[res.teamId] ?? 0) + 1;
+        stat.teamPoints[res.teamId] = (stat.teamPoints[res.teamId] ?? 0) + res.points;
+      }
       if (!res.dnf && !res.dsq && res.finishPos === 1) stat.wins += 1;
       if (!res.dnf && !res.dsq && res.finishPos <= 3) stat.podiums += 1;
       if (res.gridPos === 1) stat.poles += 1;
       if (res.fastestLap) stat.fastestLaps += 1;
     });
   });
+
+  // Determine each driver's primary team (most starts in this season/division) and up to 2 Stammfahrer per team
+  const primaryTeamByDriver = new Map<string, string>();
+  map.forEach((stat, driverId) => {
+    const teamEntries = Object.entries(stat.teamRaceCounts);
+    if (teamEntries.length > 0) {
+      teamEntries.sort((a, b) => {
+        if (b[1] !== a[1]) return b[1] - a[1];
+        const ptsDiff = (stat.teamPoints[b[0]] ?? 0) - (stat.teamPoints[a[0]] ?? 0);
+        if (ptsDiff !== 0) return ptsDiff;
+        if (a[0] === stat.lastTeamId) return -1;
+        if (b[0] === stat.lastTeamId) return 1;
+        return 0;
+      });
+      primaryTeamByDriver.set(driverId, teamEntries[0][0]);
+    }
+  });
+
+  // Assign at most MAX_DRIVERS_PER_TEAM_PER_DIVISION (2) Stammfahrer per team for seasons with completed races
+  const regularTeamByDriver = new Map<string, string>();
+  if (hasCompletedRacesInSeason) {
+    const candidatesByTeam = new Map<string, Array<{ driverId: string; starts: number; points: number }>>();
+    primaryTeamByDriver.forEach((teamId, driverId) => {
+      const stat = map.get(driverId);
+      if (!stat) return;
+      const list = candidatesByTeam.get(teamId) ?? [];
+      list.push({
+        driverId,
+        starts: stat.teamRaceCounts[teamId] ?? 0,
+        points: stat.teamPoints[teamId] ?? 0,
+      });
+      candidatesByTeam.set(teamId, list);
+    });
+
+    candidatesByTeam.forEach((candidates, teamId) => {
+      candidates.sort((a, b) => b.starts - a.starts || b.points - a.points);
+      candidates.slice(0, MAX_DRIVERS_PER_TEAM_PER_DIVISION).forEach((cand) => {
+        regularTeamByDriver.set(cand.driverId, teamId);
+      });
+    });
+  }
 
   const deductionMap = new Map<string, number>();
   (penalties ?? []).forEach((p) => {
@@ -170,6 +225,7 @@ export function getDriverStandings(
   map.forEach((stat, driverId) => {
     const driver = drivers.find((d) => d.id === driverId);
     if (!driver) return;
+    if (isArchivedSeason && stat.races === 0) return;
     if (division !== undefined && stat.races === 0 && driver.division !== division) return;
     const lic = licenses?.find((l) => l.driverId === driverId && l.seasonId === seasonId);
     // Season-scoped license check: never let a future season's driver.licensed=false zero out a completed season!
@@ -184,8 +240,49 @@ export function getDriverStandings(
     const wmDeduction = deductionMap.get(driverId) ?? 0;
     const rawPoints = stat.points;
     const netPoints = rawPoints - wmDeduction;
-    const effectiveTeamId = stat.lastTeamId || driver.teamId;
-    const team = teams.find((t) => t.id === effectiveTeamId);
+
+    let effectiveTeamId = '';
+    let isSeasonSubstitute = false;
+    let substituteTeams: Team[] | undefined;
+
+    if (stat.races > 0) {
+      if (isArchivedSeason) {
+        // Archived seasons: strictly 2 Stammfahrer per team from race starts; 3rd/4th fill-ins are Ersatzfahrer (Free Agent)
+        const regTeamId = regularTeamByDriver.get(driverId);
+        if (regTeamId) {
+          effectiveTeamId = regTeamId;
+        } else {
+          isSeasonSubstitute = true;
+          const subIds = Object.entries(stat.teamRaceCounts)
+            .sort((a, b) => b[1] - a[1])
+            .map(([tid]) => tid);
+          substituteTeams = subIds
+            .map((tid) => teams.find((t) => t.id === tid))
+            .filter((t): t is Team => Boolean(t));
+        }
+      } else {
+        // Active season: contracted Teamfahrer keep their cockpit; Free Agents / Ersatzfahrer filling in remain marked as Ersatz
+        const isContractedRegular =
+          driver.status === 'Teamfahrer' &&
+          Boolean(driver.teamId) &&
+          driver.seasonRole !== 'Ersatzfahrer';
+        if (isContractedRegular) {
+          effectiveTeamId = driver.teamId;
+        } else {
+          isSeasonSubstitute = true;
+          const subIds = Object.entries(stat.teamRaceCounts)
+            .sort((a, b) => b[1] - a[1])
+            .map(([tid]) => tid);
+          substituteTeams = subIds
+            .map((tid) => teams.find((t) => t.id === tid))
+            .filter((t): t is Team => Boolean(t));
+        }
+      }
+    } else {
+      effectiveTeamId = driver.status === 'Teamfahrer' ? driver.teamId : '';
+    }
+
+    const team = effectiveTeamId ? teams.find((t) => t.id === effectiveTeamId) : undefined;
     rows.push({
       position: 0,
       driver,
@@ -203,6 +300,8 @@ export function getDriverStandings(
       gapToLeader: 0,
       licensed,
       onlyTeamPoints,
+      isSeasonSubstitute,
+      substituteTeams,
     });
   });
 
@@ -235,32 +334,104 @@ export function getConstructorStandings(
       (division === undefined || r.division === division)
   );
 
-  const map = new Map<string, { points: number; wins: number; podiums: number; driverIds: Set<string> }>();
-  teams.forEach((t) => map.set(t.id, { points: 0, wins: 0, podiums: 0, driverIds: new Set() }));
+  const map = new Map<
+    string,
+    {
+      points: number;
+      wins: number;
+      podiums: number;
+      driverIds: Set<string>;
+      driverPoints: Map<string, number>;
+      driverRaces: Map<string, number>;
+    }
+  >();
+  teams.forEach((t) =>
+    map.set(t.id, {
+      points: 0,
+      wins: 0,
+      podiums: 0,
+      driverIds: new Set(),
+      driverPoints: new Map(),
+      driverRaces: new Map(),
+    })
+  );
+
+  // Track each driver's starts across teams so a 1-race loan from another team isn't listed as Stammfahrer
+  const driverTeamStarts = new Map<string, Record<string, number>>();
 
   relevantRaces.forEach((race) => {
     race.results.forEach((res) => {
       if (!res.teamId) return;
       if (!map.has(res.teamId)) {
-        map.set(res.teamId, { points: 0, wins: 0, podiums: 0, driverIds: new Set() });
+        map.set(res.teamId, {
+          points: 0,
+          wins: 0,
+          podiums: 0,
+          driverIds: new Set(),
+          driverPoints: new Map(),
+          driverRaces: new Map(),
+        });
       }
       const entry = map.get(res.teamId)!;
       entry.points += res.points;
       entry.driverIds.add(res.driverId);
+      entry.driverPoints.set(res.driverId, (entry.driverPoints.get(res.driverId) ?? 0) + res.points);
+      entry.driverRaces.set(res.driverId, (entry.driverRaces.get(res.driverId) ?? 0) + 1);
       if (!res.dnf && !res.dsq && res.finishPos === 1) entry.wins += 1;
       if (!res.dnf && !res.dsq && res.finishPos <= 3) entry.podiums += 1;
+
+      const dMap = driverTeamStarts.get(res.driverId) ?? {};
+      dMap[res.teamId] = (dMap[res.teamId] ?? 0) + 1;
+      driverTeamStarts.set(res.driverId, dMap);
     });
   });
 
+  const primaryTeamForDriver = new Map<string, string>();
+  driverTeamStarts.forEach((counts, driverId) => {
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    if (top) primaryTeamForDriver.set(driverId, top[0]);
+  });
+
+  const hasCompletedRaces = relevantRaces.length > 0;
+
   const rows: ConstructorStandingRow[] = teams.map((team) => {
-    const stat = map.get(team.id) ?? { points: 0, wins: 0, podiums: 0, driverIds: new Set<string>() };
+    const stat = map.get(team.id) ?? {
+      points: 0,
+      wins: 0,
+      podiums: 0,
+      driverIds: new Set<string>(),
+      driverPoints: new Map<string, number>(),
+      driverRaces: new Map<string, number>(),
+    };
+
+    const allParticipants = drivers
+      .filter((d) => stat.driverIds.has(d.id))
+      .sort(
+        (a, b) =>
+          (stat.driverRaces.get(b.id) ?? 0) - (stat.driverRaces.get(a.id) ?? 0) ||
+          (stat.driverPoints.get(b.id) ?? 0) - (stat.driverPoints.get(a.id) ?? 0)
+      );
+
+    // Primary Stammfahrer: drivers whose main team in this season/division was this team (max 2)
+    const primaryCandidates = allParticipants.filter((d) => primaryTeamForDriver.get(d.id) === team.id);
+    const regularDrivers = primaryCandidates.slice(0, MAX_DRIVERS_PER_TEAM_PER_DIVISION);
+    const regularIdSet = new Set(regularDrivers.map((d) => d.id));
+    const substituteDrivers = allParticipants.filter((d) => !regularIdSet.has(d.id));
+
     const currentTeamDrivers = drivers.filter(
-      (d) => d.teamId === team.id && (division === undefined || d.division === division)
+      (d) =>
+        isDriverActiveInSeason(d) &&
+        d.teamId === team.id &&
+        (division === undefined || d.division === division)
     );
-    const historicalTeamDrivers =
-      currentTeamDrivers.length > 0
-        ? currentTeamDrivers
-        : drivers.filter((d) => stat.driverIds.has(d.id));
+
+    // Strictly use actual season race participants once races exist so future-season transfers never overwrite historical teams
+    const teamDrivers = hasCompletedRaces
+      ? regularDrivers.length > 0
+        ? regularDrivers
+        : allParticipants.slice(0, MAX_DRIVERS_PER_TEAM_PER_DIVISION)
+      : currentTeamDrivers;
+
     return {
       position: 0,
       team,
@@ -269,7 +440,8 @@ export function getConstructorStandings(
       wmDeduction: 0,
       wins: stat.wins,
       podiums: stat.podiums,
-      drivers: historicalTeamDrivers,
+      drivers: teamDrivers,
+      substituteDrivers: hasCompletedRaces ? substituteDrivers : [],
       gapToLeader: 0,
     };
   });

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Crown, Flag, Gauge, Medal, Shield, Trophy } from 'lucide-react';
+import { ArrowRight, Check, Crown, Flag, Gauge, Medal, Pencil, Shield, Trophy, X } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
 import {
   formatDateDE,
@@ -9,6 +9,14 @@ import {
 } from '../lib/calculations';
 import { ConstructorStandingRow, Driver, DriverStandingRow, Season, Team } from '../lib/types';
 import { CountryFlag, getDriverPortraitUrl, HelmetImage } from './SharedUI';
+
+function resolveSeasonPrincipal(team: Team, seasonId: string): string {
+  const bySeason = team.principalBySeason?.[seasonId];
+  if (typeof bySeason === 'string') {
+    return bySeason.trim();
+  }
+  return (team.principal ?? '').trim();
+}
 
 interface DivisionHonor {
   season: Season;
@@ -211,9 +219,39 @@ export const HallOfFameView: React.FC = () => {
     setActiveSeasonId,
     setSelectedDivision,
     setRoute,
+    isAdminMode,
+    upsertTeam,
   } = useLeague();
 
   const [selectedSeasonFilter, setSelectedSeasonFilter] = useState<'all' | string>('all');
+  const [editingPrincipalKey, setEditingPrincipalKey] = useState<string | null>(null);
+  const [principalDraft, setPrincipalDraft] = useState('');
+  const [savingPrincipal, setSavingPrincipal] = useState(false);
+
+  const findDriverByName = (name: string): Driver | undefined => {
+    const norm = name.trim().toLowerCase();
+    if (!norm) return undefined;
+    return drivers.find((d) => d.name.trim().toLowerCase() === norm);
+  };
+
+  const handleSaveSeasonPrincipal = async (team: Team, seasonId: string) => {
+    if (!isAdminMode || savingPrincipal) return;
+    setSavingPrincipal(true);
+    try {
+      const cleaned = principalDraft.trim();
+      await upsertTeam({
+        ...team,
+        principalBySeason: {
+          ...(team.principalBySeason ?? {}),
+          [seasonId]: cleaned,
+        },
+      });
+      setEditingPrincipalKey(null);
+      setPrincipalDraft('');
+    } finally {
+      setSavingPrincipal(false);
+    }
+  };
 
   // Build all honors from archived seasons (newest first) that actually have completed races
   const { archivedSeasonsWithData, allHonors, activeSeasons, totalCompletedRaces } = useMemo(() => {
@@ -302,8 +340,8 @@ export const HallOfFameView: React.FC = () => {
     return groups;
   }, [visibleHonors]);
 
-  // All-time driver & constructor title leaderboards + career records across all completed races
-  const { driverTitleBoard, teamTitleBoard, allTimeRecords } = useMemo(() => {
+  // All-time driver, constructor & Teamchef title leaderboards + career records across all completed races
+  const { driverTitleBoard, teamTitleBoard, principalTitleBoard, allTimeRecords } = useMemo(() => {
     const dTitleMap = new Map<
       string,
       { driver: Driver; team?: Team; titles: number; seasonsWon: string[] }
@@ -311,6 +349,10 @@ export const HallOfFameView: React.FC = () => {
     const tTitleMap = new Map<
       string,
       { team: Team; titles: number; seasonsWon: string[] }
+    >();
+    const pTitleMap = new Map<
+      string,
+      { name: string; titles: number; details: string[] }
     >();
 
     allHonors.forEach((h) => {
@@ -343,6 +385,23 @@ export const HallOfFameView: React.FC = () => {
             seasonsWon: [label],
           });
         }
+
+        const principalName = resolveSeasonPrincipal(tm, h.season.id);
+        if (principalName) {
+          const pKey = principalName.toLowerCase();
+          const detail = `${tm.shortName || tm.name} · ${label}`;
+          const existingPrincipal = pTitleMap.get(pKey);
+          if (existingPrincipal) {
+            existingPrincipal.titles += 1;
+            existingPrincipal.details.push(detail);
+          } else {
+            pTitleMap.set(pKey, {
+              name: principalName,
+              titles: 1,
+              details: [detail],
+            });
+          }
+        }
       }
     });
 
@@ -351,6 +410,9 @@ export const HallOfFameView: React.FC = () => {
     );
     const teamBoard = [...tTitleMap.values()].sort(
       (a, b) => b.titles - a.titles || a.team.name.localeCompare(b.team.name, 'de')
+    );
+    const principalBoard = [...pTitleMap.values()].sort(
+      (a, b) => b.titles - a.titles || a.name.localeCompare(b.name, 'de')
     );
 
     // Aggregate career stats across every completed race
@@ -424,6 +486,7 @@ export const HallOfFameView: React.FC = () => {
     return {
       driverTitleBoard: driverBoard,
       teamTitleBoard: teamBoard,
+      principalTitleBoard: principalBoard,
       allTimeRecords: records,
     };
   }, [allHonors, races, drivers, teams]);
@@ -783,6 +846,94 @@ export const HallOfFameView: React.FC = () => {
                                       ))}
                                     </div>
                                   )}
+
+                                  {/* Subtle, understated Teamchef credit for statistics */}
+                                  {(() => {
+                                    const editKey = `${honor.season.id}-${honor.division}-${kwm.team.id}`;
+                                    const principalName = resolveSeasonPrincipal(kwm.team, honor.season.id);
+                                    const matchedDriver = principalName ? findDriverByName(principalName) : undefined;
+                                    const isEditing = editingPrincipalKey === editKey;
+
+                                    if (!principalName && !isAdminMode) return null;
+
+                                    return (
+                                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                                        {isEditing ? (
+                                          <form
+                                            onSubmit={(e) => {
+                                              e.preventDefault();
+                                              void handleSaveSeasonPrincipal(kwm.team, honor.season.id);
+                                            }}
+                                            className="flex items-center gap-1.5 w-full max-w-[260px]"
+                                          >
+                                            <span className="shrink-0 text-slate-500">TC:</span>
+                                            <input
+                                              type="text"
+                                              value={principalDraft}
+                                              onChange={(e) => setPrincipalDraft(e.target.value)}
+                                              placeholder="Teamchef-Name"
+                                              autoFocus
+                                              className="min-w-0 flex-1 bg-[#090C11] border border-white/15 rounded px-2 py-0.5 text-[11px] text-slate-200 focus:outline-none focus:border-[#22D3EE]"
+                                            />
+                                            <button
+                                              type="submit"
+                                              disabled={savingPrincipal}
+                                              className="p-1 rounded text-emerald-400 hover:bg-white/5 cursor-pointer disabled:opacity-40"
+                                              title="Speichern"
+                                              aria-label="Teamchef speichern"
+                                            >
+                                              <Check className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setEditingPrincipalKey(null);
+                                                setPrincipalDraft('');
+                                              }}
+                                              className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/5 cursor-pointer"
+                                              title="Abbrechen"
+                                              aria-label="Abbrechen"
+                                            >
+                                              <X className="w-3 h-3" />
+                                            </button>
+                                          </form>
+                                        ) : (
+                                          <>
+                                            <span>Teamchef:</span>
+                                            {principalName ? (
+                                              matchedDriver ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => openDriverProfile(matchedDriver.id)}
+                                                  className="text-slate-300 hover:text-white transition-colors cursor-pointer truncate"
+                                                >
+                                                  {principalName}
+                                                </button>
+                                              ) : (
+                                                <span className="text-slate-300 truncate">{principalName}</span>
+                                              )
+                                            ) : (
+                                              <span className="text-slate-500 italic">nicht hinterlegt</span>
+                                            )}
+                                            {isAdminMode && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setEditingPrincipalKey(editKey);
+                                                  setPrincipalDraft(principalName);
+                                                }}
+                                                className="ml-0.5 p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
+                                                title={`Teamchef für ${honor.season.code} anpassen`}
+                                                aria-label={`Teamchef für ${honor.season.code} anpassen`}
+                                              >
+                                                <Pencil className="w-2.5 h-2.5" />
+                                              </button>
+                                            )}
+                                          </>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                 </div>
 
                                 <ChampionCarRender team={kwm.team} />
@@ -952,6 +1103,45 @@ export const HallOfFameView: React.FC = () => {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {principalTitleBoard.length > 0 && (
+              <div className="space-y-1.5 pt-3 border-t border-white/[0.06]">
+                <div className="text-[11px] font-medium text-slate-500">
+                  Teamchef-Statistik (KWM-Titel)
+                </div>
+                <div className="divide-y divide-white/[0.04]">
+                  {principalTitleBoard.map((entry) => {
+                    const matchedDriver = findDriverByName(entry.name);
+                    return (
+                      <div
+                        key={entry.name}
+                        className="py-1.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          {matchedDriver ? (
+                            <button
+                              type="button"
+                              onClick={() => openDriverProfile(matchedDriver.id)}
+                              className="text-slate-300 hover:text-white transition-colors font-medium truncate block text-left cursor-pointer"
+                            >
+                              {entry.name}
+                            </button>
+                          ) : (
+                            <div className="text-slate-300 font-medium truncate">{entry.name}</div>
+                          )}
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {entry.details.join(' · ')}
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs text-slate-400 shrink-0 tabular-nums">
+                          {entry.titles}×
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

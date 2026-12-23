@@ -2040,6 +2040,7 @@ export const LicensesView: React.FC = () => {
     settleSeasonEndLicenses,
     revertSeasonLicenseBookings,
     chargeSingleDriverLicense,
+    refundUnusedLicenses,
     hasPaidLicenseForSeason,
     toggleDriverLicense,
     openDriverProfile,
@@ -2051,6 +2052,7 @@ export const LicensesView: React.FC = () => {
   const [otherOpen, setOtherOpen] = useState(false);
   const [confirmSettleOpen, setConfirmSettleOpen] = useState(false);
   const [confirmRevertScope, setConfirmRevertScope] = useState<null | 'season' | 'all'>(null);
+  const [confirmBulkRefundOpen, setConfirmBulkRefundOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const div1Fee = activeSeason.licenseCostByDivision?.['1'] ?? 5000000;
@@ -2072,9 +2074,60 @@ export const LicensesView: React.FC = () => {
   const isSeasonSettled =
     Boolean(activeSeason.licenseSettled) || seasonLicenseTxs.length > 0;
 
-  const activeSeasonHasCompletedRaces = useMemo(
-    () => races.some((r) => r.seasonId === activeSeason.id && r.status === 'completed' && r.results.length > 0),
+  const activeSeasonCompletedRaces = useMemo(
+    () => races.filter((r) => r.seasonId === activeSeason.id && r.status === 'completed' && r.results.length > 0),
     [races, activeSeason.id]
+  );
+  const activeSeasonUpcomingCount = useMemo(
+    () => races.filter((r) => r.seasonId === activeSeason.id && r.status === 'upcoming').length,
+    [races, activeSeason.id]
+  );
+  const activeSeasonHasCompletedRaces = activeSeasonCompletedRaces.length > 0;
+  const isRefundEligibleSeason = activeSeason.id !== 's01-26' && activeSeason.id !== 's02-26';
+
+  const unusedLicenseCandidates = useMemo(() => {
+    if (!isRefundEligibleSeason) return [];
+    const participatedIds = new Set<string>();
+    activeSeasonCompletedRaces.forEach((race) => {
+      race.results.forEach((res) => participatedIds.add(res.driverId));
+    });
+
+    return drivers
+      .map((drv) => {
+        const paidFromTxs = seasonLicenseTxs
+          .filter((tx) => tx.driverId === drv.id && tx.amount < 0)
+          .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+        const lic = licenses.find((l) => l.driverId === drv.id && l.seasonId === activeSeason.id);
+        const paidAmount =
+          paidFromTxs > 0
+            ? paidFromTxs
+            : lic?.feePaid && lic.cost > 0
+            ? lic.cost
+            : 0;
+        if (paidAmount <= 0) return null;
+        if (participatedIds.has(drv.id)) return null;
+
+        const refundTxId = `tx-lic-ref-${activeSeason.id}-${drv.id}`.slice(0, 64);
+        const refundTx = finances.find((tx) => tx.id === refundTxId);
+
+        return {
+          driver: drv,
+          paidAmount,
+          refunded: Boolean(refundTx),
+          refundTx,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) => Number(a.refunded) - Number(b.refunded) || a.driver.name.localeCompare(b.driver.name, 'de'));
+  }, [isRefundEligibleSeason, activeSeasonCompletedRaces, drivers, seasonLicenseTxs, licenses, activeSeason.id, finances]);
+
+  const openUnusedLicenseRefunds = useMemo(
+    () => unusedLicenseCandidates.filter((c) => !c.refunded),
+    [unusedLicenseCandidates]
+  );
+  const openUnusedLicenseRefundTotal = useMemo(
+    () => openUnusedLicenseRefunds.reduce((sum, c) => sum + c.paidAmount, 0),
+    [openUnusedLicenseRefunds]
   );
 
   const hasActiveSeasonPaidOrLicensed = useMemo(
@@ -2368,6 +2421,145 @@ export const LicensesView: React.FC = () => {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Automatische Lizenz-Erstattung bei 0 Rennteilnahmen (ab Saison 03/26) */}
+      {isAdminMode && isRefundEligibleSeason && (isSeasonSettled || unusedLicenseCandidates.length > 0) && (
+        <div className="rounded-xl bg-[#12161E] border border-[#06B6D4]/25 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-sm font-semibold text-white flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-[#22D3EE]" />
+                <span>Lizenz-Erstattung bei 0 Rennteilnahmen ({activeSeason.name})</span>
+              </div>
+              <div className="text-xs text-slate-400">
+                {!activeSeasonHasCompletedRaces ? (
+                  <span>
+                    Automatische Erkennung aktiv: Sobald in {activeSeason.name} Rennen gefahren wurden, werden alle Fahrer mit bezahlter Lizenz und 0 Einsätzen hier automatisch für die Gutschrift gelistet.
+                  </span>
+                ) : unusedLicenseCandidates.length === 0 ? (
+                  <span>
+                    Alle Fahrer mit bezahlter Lizenz sind in {activeSeason.name} mindestens einmal gestartet ({activeSeasonCompletedRaces.length} gewertete Rennen).
+                  </span>
+                ) : (
+                  <span>
+                    {openUnusedLicenseRefunds.length > 0 ? (
+                      <>
+                        <strong className="text-[#22D3EE]">{openUnusedLicenseRefunds.length} Fahrer</strong> mit bezahlter Lizenz aber <strong className="text-white">0 Rennteilnahmen</strong> erkannt ({formatCurrency(openUnusedLicenseRefundTotal)} erstattbar).
+                      </>
+                    ) : (
+                      <>Alle erkannten 0-Rennen-Fahrer in {activeSeason.name} wurden bereits erstattet.</>
+                    )}
+                    {activeSeasonUpcomingCount > 0 && openUnusedLicenseRefunds.length > 0 && (
+                      <span className="text-amber-300 ml-1">
+                        · Hinweis: Noch {activeSeasonUpcomingCount} geplante{activeSeasonUpcomingCount === 1 ? 's Rennen' : ' Rennen'} offen – Sammel-Erstattung am besten erst am Saisonende auslösen.
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {activeSeasonHasCompletedRaces && openUnusedLicenseRefunds.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmBulkRefundOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#06B6D4] text-[#0A0D12] hover:bg-[#22D3EE] cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Alle erstatten (+{formatCurrency(openUnusedLicenseRefundTotal)})</span>
+              </button>
+            )}
+          </div>
+
+          {confirmBulkRefundOpen && openUnusedLicenseRefunds.length > 0 && (
+            <div className="rounded-lg bg-[#0A0D12] border border-[#06B6D4]/35 p-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-200">
+                <strong className="text-[#22D3EE]">Bestätigung:</strong>{' '}
+                {openUnusedLicenseRefunds.length} Fahrer mit 0 Rennteilnahmen in {activeSeason.name} erhalten insgesamt{' '}
+                <strong className="text-emerald-300">+{formatCurrency(openUnusedLicenseRefundTotal)}</strong> als Gutschrift zurück aufs Fahrerkonto (mit Doppelbuchungs-Schutz).
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmBulkRefundOpen(false)}
+                  className="px-3 py-1.5 text-xs rounded-lg border border-white/12 text-slate-300 hover:bg-white/5 cursor-pointer"
+                >
+                  Abbrechen
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await refundUnusedLicenses(activeSeason.id);
+                      setConfirmBulkRefundOpen(false);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-500 text-[#0A0D12] hover:bg-emerald-400 cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? 'Wird erstattet …' : 'Ja, Gutschrift jetzt buchen'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeSeasonHasCompletedRaces && unusedLicenseCandidates.length > 0 && (
+            <div className="divide-y divide-white/[0.06] border-t border-white/[0.07] pt-1">
+              {unusedLicenseCandidates.map((item) => (
+                <div
+                  key={item.driver.id}
+                  className="py-2 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => openDriverProfile(item.driver.id)}
+                      className="font-medium text-white hover:text-[#22D3EE] truncate cursor-pointer"
+                    >
+                      {item.driver.name}
+                    </button>
+                    <span className="text-slate-500">
+                      {item.driver.seasonRole ?? item.driver.status} · 0 Rennen
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="font-mono text-slate-300">
+                      Lizenz: {formatCurrency(item.paidAmount)}
+                    </span>
+                    {item.refunded ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Erstattet</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await refundUnusedLicenses(activeSeason.id, [item.driver.id]);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        +{formatCurrency(item.paidAmount)} erstatten
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

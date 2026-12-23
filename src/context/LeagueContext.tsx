@@ -27,6 +27,7 @@ import {
 import {
   DEFAULT_LEAGUE_LOGO_URL,
   DEFAULT_RACE_ORG,
+  HISTORICAL_ARCHIVED_DRIVERS,
   INITIAL_DRIVERS,
   INITIAL_FINANCES,
   INITIAL_LICENSES,
@@ -233,11 +234,19 @@ function pickDefaultSeasonId(list: Season[]): string {
   );
 }
 
-const COMPLETED_S02_SEED_RACES: Race[] = INITIAL_RACES.filter(
-  (r) => r.seasonId === 's02-26' && r.status === 'completed'
+const OBSOLETE_PLACEHOLDER_RACE_IDS = new Set<string>(['s01-d1-finale']);
+
+const ARCHIVED_SEED_RACES: Race[] = INITIAL_RACES.filter(
+  (r) => (r.seasonId === 's01-26' || r.seasonId === 's02-26') && r.status === 'completed'
 );
 
-const S02_SEED_PENALTIES: Penalty[] = INITIAL_PENALTIES.filter((p) => p.seasonId === 's02-26');
+const S01_SEED_RACES: Race[] = ARCHIVED_SEED_RACES.filter((r) => r.seasonId === 's01-26');
+
+const ARCHIVED_SEED_PENALTIES: Penalty[] = INITIAL_PENALTIES.filter(
+  (p) => p.seasonId === 's01-26' || p.seasonId === 's02-26'
+);
+
+const S01_SEED_PENALTIES: Penalty[] = ARCHIVED_SEED_PENALTIES.filter((p) => p.seasonId === 's01-26');
 
 function healHistoricalS02Licenses(list: License[]): License[] {
   return list.map((lic) => {
@@ -286,7 +295,9 @@ function loadLocalState(): StoredLeagueState {
       drivers: applyS03RosterMigration(
         mergeById(INITIAL_DRIVERS, parsed.drivers).filter((d) => !deletedSet.has(d.id))
       ).drivers.filter((d) => !deletedSet.has(d.id)),
-      races: mergeById(COMPLETED_S02_SEED_RACES, parsed.races ?? INITIAL_RACES),
+      races: mergeById(ARCHIVED_SEED_RACES, parsed.races ?? INITIAL_RACES).filter(
+        (r) => !OBSOLETE_PLACEHOLDER_RACE_IDS.has(r.id)
+      ),
       raceRegistrations: (parsed.raceRegistrations ?? INITIAL_RACE_REGISTRATIONS).filter(
         (r) => !deletedSet.has(r.driverId)
       ),
@@ -294,7 +305,7 @@ function loadLocalState(): StoredLeagueState {
         (f) => f.entityType === 'team' || !deletedSet.has(f.driverId)
       ),
       loans: (parsed.loans ?? INITIAL_LOANS).filter((l) => !deletedSet.has(l.driverId)),
-      penalties: mergeById(S02_SEED_PENALTIES, parsed.penalties ?? INITIAL_PENALTIES).filter(
+      penalties: mergeById(ARCHIVED_SEED_PENALTIES, parsed.penalties ?? INITIAL_PENALTIES).filter(
         (p) => !deletedSet.has(p.driverId)
       ),
       licenses: healHistoricalS02Licenses(mergeById(INITIAL_LICENSES, parsed.licenses ?? [])).filter(
@@ -490,6 +501,10 @@ interface LeagueContextValue {
     roleOverride?: 'Stammfahrer' | 'Ersatzfahrer',
     feeOverride?: number
   ) => Promise<boolean>;
+  refundUnusedLicenses: (
+    seasonId: string,
+    driverIds?: string[]
+  ) => Promise<{ refundedCount: number; refundedTotal: number }>;
   hasPaidLicenseForSeason: (driverId: string, seasonId: string) => boolean;
   toggleDriverLicense: (driverId: string, seasonId: string) => Promise<void>;
   updateLeagueIdentity: (leagueName: string, logoUrl: string) => Promise<void>;
@@ -575,6 +590,10 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const pendingDriverCloudSyncRef = useRef<Driver[]>([]);
   const pendingDriverRemovalsCloudSyncRef = useRef<string[]>([]);
   const didSyncDriverMigrationRef = useRef(false);
+  const pendingArchivedRacesSyncRef = useRef<Race[]>([]);
+  const pendingArchivedRaceRemovalsRef = useRef<string[]>([]);
+  const pendingArchivedPenaltiesSyncRef = useRef<Penalty[]>([]);
+  const didSyncArchivedRacesRef = useRef(false);
   const didAutoResetS03LicensesRef = useRef(false);
   const didRecordVisitRef = useRef(false);
 
@@ -756,17 +775,22 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const deletedDriverSet = new Set(cloudSettings?.deletedDriverIds ?? []);
 
           if (!driversSnap.empty) {
+            const cloudDrivers = driversSnap.docs.map((d) => d.data() as Driver);
+            const cloudDriverIds = new Set(cloudDrivers.map((d) => d.id));
+            const missingArchivedDrivers = HISTORICAL_ARCHIVED_DRIVERS.filter(
+              (d) => !cloudDriverIds.has(d.id) && !deletedDriverSet.has(d.id)
+            );
             const migratedDrivers = applyS03RosterMigration(
-              mergeById(
-                INITIAL_DRIVERS,
-                driversSnap.docs.map((d) => d.data() as Driver)
-              ).filter((d) => !deletedDriverSet.has(d.id))
+              mergeById(INITIAL_DRIVERS, cloudDrivers).filter((d) => !deletedDriverSet.has(d.id))
             );
             const filteredChanged = migratedDrivers.changed.filter(
               (d) => !deletedDriverSet.has(d.id)
             );
-            if (filteredChanged.length > 0) {
-              pendingDriverCloudSyncRef.current = filteredChanged;
+            const driversToPersistMap = new Map<string, Driver>();
+            missingArchivedDrivers.forEach((d) => driversToPersistMap.set(d.id, d));
+            filteredChanged.forEach((d) => driversToPersistMap.set(d.id, d));
+            if (driversToPersistMap.size > 0) {
+              pendingDriverCloudSyncRef.current = Array.from(driversToPersistMap.values());
             }
             if (migratedDrivers.removedIds.length > 0) {
               pendingDriverRemovalsCloudSyncRef.current = migratedDrivers.removedIds;
@@ -774,10 +798,21 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             setDrivers(migratedDrivers.drivers.filter((d) => !deletedDriverSet.has(d.id)));
           }
           if (!racesSnap.empty) {
+            const cloudRaces = racesSnap.docs.map((d) => d.data() as Race);
+            const cloudRaceIds = new Set(cloudRaces.map((r) => r.id));
+            const missingS01Races = S01_SEED_RACES.filter((r) => !cloudRaceIds.has(r.id));
+            const obsoleteCloudRaceIds = cloudRaces
+              .filter((r) => OBSOLETE_PLACEHOLDER_RACE_IDS.has(r.id))
+              .map((r) => r.id);
+            if (missingS01Races.length > 0) {
+              pendingArchivedRacesSyncRef.current = missingS01Races;
+            }
+            if (obsoleteCloudRaceIds.length > 0) {
+              pendingArchivedRaceRemovalsRef.current = obsoleteCloudRaceIds;
+            }
             setRaces(
-              mergeById(
-                COMPLETED_S02_SEED_RACES,
-                racesSnap.docs.map((d) => d.data() as Race)
+              mergeById(ARCHIVED_SEED_RACES, cloudRaces).filter(
+                (r) => !OBSOLETE_PLACEHOLDER_RACE_IDS.has(r.id)
               )
             );
           }
@@ -804,11 +839,18 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             );
           }
           if (!penSnap.empty) {
+            const cloudPenalties = penSnap.docs.map((d) => d.data() as Penalty);
+            const cloudPenaltyIds = new Set(cloudPenalties.map((p) => p.id));
+            const missingS01Penalties = S01_SEED_PENALTIES.filter(
+              (p) => !cloudPenaltyIds.has(p.id) && !deletedDriverSet.has(p.driverId)
+            );
+            if (missingS01Penalties.length > 0) {
+              pendingArchivedPenaltiesSyncRef.current = missingS01Penalties;
+            }
             setPenalties(
-              mergeById(
-                S02_SEED_PENALTIES,
-                penSnap.docs.map((d) => d.data() as Penalty)
-              ).filter((p) => !deletedDriverSet.has(p.driverId))
+              mergeById(ARCHIVED_SEED_PENALTIES, cloudPenalties).filter(
+                (p) => !deletedDriverSet.has(p.driverId)
+              )
             );
           }
           if (!licSnap.empty) {
@@ -981,6 +1023,48 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       } catch (err) {
         console.warn('S03 driver roster migration sync skipped:', err);
+      }
+    })();
+  }, [isCloudAdmin, cloudConnected, cloudSynced]);
+
+  // Persist imported historical Saison 01/26 archived races & remove obsolete placeholder race when admin is signed in
+  useEffect(() => {
+    if (!isCloudAdmin || !cloudConnected || !cloudSynced) return;
+    if (didSyncArchivedRacesRef.current) return;
+    const toPersist = pendingArchivedRacesSyncRef.current;
+    const toRemove = pendingArchivedRaceRemovalsRef.current;
+    const penaltiesToPersist = pendingArchivedPenaltiesSyncRef.current;
+    if (toPersist.length === 0 && toRemove.length === 0 && penaltiesToPersist.length === 0) return;
+    didSyncArchivedRacesRef.current = true;
+    pendingArchivedRacesSyncRef.current = [];
+    pendingArchivedRaceRemovalsRef.current = [];
+    pendingArchivedPenaltiesSyncRef.current = [];
+    void (async () => {
+      try {
+        const CHUNK_SIZE = 300;
+        for (let i = 0; i < toPersist.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          toPersist.slice(i, i + CHUNK_SIZE).forEach((race) => {
+            const clean = JSON.parse(JSON.stringify(race)) as Race;
+            batch.set(doc(db, 'races', clean.id), clean);
+          });
+          await batch.commit();
+        }
+        for (let i = 0; i < penaltiesToPersist.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          penaltiesToPersist.slice(i, i + CHUNK_SIZE).forEach((pen) => {
+            const clean = JSON.parse(JSON.stringify(pen)) as Penalty;
+            batch.set(doc(db, 'penalties', clean.id), clean);
+          });
+          await batch.commit();
+        }
+        if (toRemove.length > 0) {
+          const delBatch = writeBatch(db);
+          toRemove.forEach((id) => delBatch.delete(doc(db, 'races', id)));
+          await delBatch.commit();
+        }
+      } catch (err) {
+        console.warn('Archived race/penalty sync skipped:', err);
       }
     })();
   }, [isCloudAdmin, cloudConnected, cloudSynced]);
@@ -3756,6 +3840,117 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [drivers, seasons, activeSeason, licenses, hasPaidLicenseForSeason, commitFirestoreOps, pushToast]
   );
 
+  const refundUnusedLicenses = useCallback(
+    async (
+      seasonId: string,
+      driverIds?: string[]
+    ): Promise<{ refundedCount: number; refundedTotal: number }> => {
+      if (!isAdminMode) {
+        pushToast('Nur Admins dürfen Lizenz-Erstattungen buchen.', 'red');
+        return { refundedCount: 0, refundedTotal: 0 };
+      }
+      const seasonObj = seasons.find((s) => s.id === seasonId) ?? activeSeason;
+      if (seasonObj.id === 's01-26' || seasonObj.id === 's02-26') {
+        pushToast('Automatische Lizenz-Erstattung gilt erst ab Saison 03/26.', 'red');
+        return { refundedCount: 0, refundedTotal: 0 };
+      }
+
+      const completedSeasonRaces = races.filter(
+        (r) => r.seasonId === seasonObj.id && r.status === 'completed' && r.results.length > 0
+      );
+      const participatedDriverIds = new Set<string>();
+      completedSeasonRaces.forEach((race) => {
+        race.results.forEach((res) => participatedDriverIds.add(res.driverId));
+      });
+
+      const targetFilter = driverIds && driverIds.length > 0 ? new Set(driverIds) : null;
+      const nowIso = new Date().toISOString();
+      const dateStr = nowIso.slice(0, 10);
+
+      const updatedDriversMap = new Map<string, Driver>();
+      const createdTxs: FinanceTransaction[] = [];
+      let refundedTotal = 0;
+
+      drivers.forEach((drv) => {
+        if (targetFilter && !targetFilter.has(drv.id)) return;
+        if (participatedDriverIds.has(drv.id)) return;
+
+        const refundTxId = `tx-lic-ref-${seasonObj.id}-${drv.id}`.slice(0, 64);
+        if (finances.some((tx) => tx.id === refundTxId)) return;
+
+        const paidFromTxs = finances
+          .filter(
+            (tx) =>
+              tx.category === 'Lizenzkosten' &&
+              tx.seasonId === seasonObj.id &&
+              tx.driverId === drv.id &&
+              tx.amount < 0
+          )
+          .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+
+        const seasonLic = licenses.find(
+          (l) => l.driverId === drv.id && l.seasonId === seasonObj.id
+        );
+        const paidAmount =
+          paidFromTxs > 0
+            ? paidFromTxs
+            : seasonLic?.feePaid && seasonLic.cost > 0
+            ? seasonLic.cost
+            : 0;
+
+        if (paidAmount <= 0) return;
+
+        refundedTotal += paidAmount;
+        updatedDriversMap.set(drv.id, {
+          ...drv,
+          balance: drv.balance + paidAmount,
+          updatedAt: nowIso,
+        });
+        createdTxs.push({
+          id: refundTxId,
+          driverId: drv.id,
+          seasonId: seasonObj.id,
+          category: 'Gutschrift',
+          amount: paidAmount,
+          description: `Lizenz-Erstattung ${seasonObj.name} (0 Rennteilnahmen)`,
+          date: dateStr,
+          createdAt: nowIso,
+        });
+      });
+
+      if (createdTxs.length === 0) {
+        pushToast(`Keine offenen Lizenz-Erstattungen für ${seasonObj.name} vorhanden.`, 'cyan');
+        return { refundedCount: 0, refundedTotal: 0 };
+      }
+
+      setDrivers((prev) => prev.map((d) => updatedDriversMap.get(d.id) ?? d));
+      setFinances((prev) => [...createdTxs, ...prev]);
+
+      const ops: Array<{ type: 'set'; col: string; id: string; data: unknown }> = [
+        ...Array.from(updatedDriversMap.values()).map((d) => ({
+          type: 'set' as const,
+          col: 'drivers',
+          id: d.id,
+          data: d,
+        })),
+        ...createdTxs.map((tx) => ({
+          type: 'set' as const,
+          col: 'finances',
+          id: tx.id,
+          data: tx,
+        })),
+      ];
+      await commitFirestoreOps(ops, 'refundUnusedLicenses');
+
+      pushToast(
+        `Lizenz-Erstattung ${seasonObj.name}: ${createdTxs.length} Fahrer erhielten +${refundedTotal.toLocaleString('de-DE')} € als Gutschrift zurück.`,
+        'gold'
+      );
+      return { refundedCount: createdTxs.length, refundedTotal };
+    },
+    [isAdminMode, seasons, activeSeason, races, drivers, finances, licenses, commitFirestoreOps, pushToast]
+  );
+
   const toggleDriverLicense = useCallback(
     async (driverId: string, seasonId: string) => {
       const drv = drivers.find((d) => d.id === driverId);
@@ -4248,6 +4443,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         settleSeasonEndLicenses,
         revertSeasonLicenseBookings,
         chargeSingleDriverLicense,
+        refundUnusedLicenses,
         hasPaidLicenseForSeason,
         toggleDriverLicense,
         updateLeagueIdentity,

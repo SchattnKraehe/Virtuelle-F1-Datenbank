@@ -49,7 +49,16 @@ export const DriverStandingsView: React.FC = () => {
 
       <div className="space-y-6">
         {divisionsToRender.map((divNum) => {
-          const rows = getDriverStandings(activeSeason.id, races, drivers, teams, divNum, licenses, penalties);
+          const rows = getDriverStandings(
+            activeSeason.id,
+            races,
+            drivers,
+            teams,
+            divNum,
+            licenses,
+            penalties,
+            { archivedSeason: activeSeason.status === 'archived' }
+          );
           const heading =
             divNum === undefined
               ? 'Gesamtwertung'
@@ -150,15 +159,52 @@ export const DriverStandingsView: React.FC = () => {
                           </td>
                           <td className="px-4 py-2 whitespace-nowrap text-center">
                             {(() => {
-                              const resolved = getDriverDisplayTeam(row.driver, teams);
-                              const displayTeam = row.team ?? resolved.team;
-                              const forceCar = !row.team && resolved.isNonDrivingPrincipal;
+                              // Season substitutes (3rd/4th fill-in drivers or Free Agents) show cleanly as Free Agent
+                              // with a subtle caption of which team(s) they subbed for — keeping max 2 cars per team!
+                              if (row.isSeasonSubstitute) {
+                                const subCodes = (row.substituteTeams ?? [])
+                                  .map((t) => t.shortName || t.name)
+                                  .join(', ');
+                                const subNames = (row.substituteTeams ?? [])
+                                  .map((t) => t.name)
+                                  .join(', ');
+                                return (
+                                  <div
+                                    className="inline-flex flex-col items-center justify-center leading-none"
+                                    title={
+                                      subNames
+                                        ? `Ersatzfahrer / Free Agent (Einsatz für: ${subNames})`
+                                        : 'Ersatzfahrer / Free Agent'
+                                    }
+                                  >
+                                    <DriverCarVisual
+                                      team={undefined}
+                                      status="Free Agent"
+                                      variant="table"
+                                    />
+                                    {subCodes && (
+                                      <span className="text-[10px] font-mono text-slate-500 mt-0.5">
+                                        Ersatz · {subCodes}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              }
+
+                              // Regular cockpit drivers who raced in this season always show their season team car
+                              const hasSeasonRaceCar = row.races > 0 && Boolean(row.team);
+                              const resolved = hasSeasonRaceCar
+                                ? { team: row.team, isNonDrivingPrincipal: false }
+                                : getDriverDisplayTeam(row.driver, teams);
+                              const displayTeam = hasSeasonRaceCar ? row.team : (row.team ?? resolved.team);
+                              const forceCar = hasSeasonRaceCar || (!row.team && resolved.isNonDrivingPrincipal);
+                              const visualStatus = hasSeasonRaceCar ? 'Teamfahrer' : row.driver.status;
                               return (
                                 <div
                                   className="inline-flex items-center justify-center gap-1.5"
                                   title={
                                     displayTeam
-                                      ? forceCar
+                                      ? !hasSeasonRaceCar && resolved.isNonDrivingPrincipal
                                         ? `${displayTeam.name} (Teamchef)`
                                         : displayTeam.name
                                       : row.driver.status === 'Nicht verfügbar'
@@ -168,7 +214,7 @@ export const DriverStandingsView: React.FC = () => {
                                 >
                                   <DriverCarVisual
                                     team={displayTeam}
-                                    status={row.driver.status}
+                                    status={visualStatus}
                                     forceShowCar={forceCar}
                                     variant="table"
                                   />
@@ -297,18 +343,34 @@ export const ConstructorStandingsView: React.FC = () => {
                             <DriverCarVisual team={row.team} status="Teamfahrer" variant="table" />
                             <div>
                               <div className="font-medium text-white">{row.team.name}</div>
-                              {row.team.principal && (
-                                <div className="text-[11px] text-slate-500">
-                                  Teamchef: {row.team.principal}
-                                </div>
-                              )}
+                              {(() => {
+                                const seasonPrincipal =
+                                  activeSeason.status === 'archived' &&
+                                  typeof row.team.principalBySeason?.[activeSeason.id] === 'string'
+                                    ? row.team.principalBySeason[activeSeason.id].trim()
+                                    : (row.team.principal ?? '').trim();
+                                return seasonPrincipal ? (
+                                  <div className="text-[11px] text-slate-500">
+                                    Teamchef: {seasonPrincipal}
+                                  </div>
+                                ) : null;
+                              })()}
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
-                          {row.drivers.length > 0
-                            ? row.drivers.map((d) => d.name).join(' · ')
-                            : '—'}
+                        <td className="px-4 py-3 text-xs text-slate-300 whitespace-nowrap">
+                          {row.drivers.length > 0 ? (
+                            <div className="space-y-0.5">
+                              <div>{row.drivers.map((d) => d.name).join(' · ')}</div>
+                              {row.substituteDrivers && row.substituteDrivers.length > 0 && (
+                                <div className="text-[11px] text-slate-500">
+                                  Ersatz: {row.substituteDrivers.map((d) => d.name).join(' · ')}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
                         </td>
                         {isAdminMode && (
                           <td className="px-4 py-3 text-right font-mono text-xs text-slate-300">

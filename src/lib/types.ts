@@ -34,6 +34,7 @@ export interface Team {
   carImageUrl?: string; // 3/4 F1 team car render (Fahrer page)
   carSideImageUrl?: string; // side-profile F1 team car render (WM & KWM tables)
   sponsorBySeason?: Record<string, string>; // key = seasonId -> Team-Sponsor name (e.g. "DISCORD")
+  principalBySeason?: Record<string, string>; // key = seasonId -> Teamchef-Name in dieser Saison (Hall of Fame / Archiv)
   balanceBeforeSeasonBySeason?: Record<string, number>; // key = seasonId -> Kontostand vor Saison (cloud-synced, e.g. nach Auktion)
   updatedAt?: string;
 }
@@ -366,6 +367,8 @@ export interface DriverStandingRow {
   gapToLeader: number;
   licensed?: boolean;
   onlyTeamPoints?: boolean;
+  isSeasonSubstitute?: boolean;
+  substituteTeams?: Team[];
   rawPoints?: number;
   wmDeduction?: number;
 }
@@ -377,6 +380,7 @@ export interface ConstructorStandingRow {
   wins: number;
   podiums: number;
   drivers: Driver[];
+  substituteDrivers?: Driver[];
   gapToLeader: number;
   rawPoints?: number;
   wmDeduction?: number;
