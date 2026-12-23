@@ -5,6 +5,7 @@ import {
   Award,
   Calendar,
   ClipboardCheck,
+  Crown,
   Flag,
   Gauge,
   Landmark,
@@ -155,6 +156,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             Archiv &amp; Liga
           </div>
           <nav className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => handleNav('hallOfFame')}
+              className={`w-full flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-colors whitespace-nowrap cursor-pointer border ${
+                route === 'hallOfFame'
+                  ? 'bg-[#EAB308]/14 border-[#EAB308]/45 text-[#FDE047] font-medium'
+                  : 'border-transparent text-slate-300 hover:text-[#FDE047] hover:bg-white/[0.04]'
+              }`}
+            >
+              <Crown className={`w-4 h-4 shrink-0 ${route === 'hallOfFame' ? 'text-[#FACC15]' : 'text-[#EAB308]/80'}`} />
+              <span>Hall of Fame</span>
+            </button>
             <button
               type="button"
               onClick={() => handleNav('archive')}

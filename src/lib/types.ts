@@ -322,6 +322,7 @@ export type NavRoute =
   | 'penalties'
   | 'calendar'
   | 'licenses'
+  | 'hallOfFame'
   | 'archive'
   | 'settings';
 

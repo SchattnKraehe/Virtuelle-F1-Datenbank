@@ -8,6 +8,7 @@ import { DashboardView } from './components/DashboardView';
 import { DriverFinancesView } from './components/DriverFinancesView';
 import { DriverRegistrationsView } from './components/DriverRegistrationsView';
 import { DriversView } from './components/DriversView';
+import { HallOfFameView } from './components/HallOfFameView';
 import { Layout } from './components/Layout';
 import {
   ArchiveView,
@@ -62,6 +63,8 @@ const RouteContent: React.FC = () => {
       return <PenaltiesView />;
     case 'licenses':
       return <LicensesView />;
+    case 'hallOfFame':
+      return <HallOfFameView />;
     case 'archive':
       return <ArchiveView />;
     case 'settings':
