@@ -75,7 +75,7 @@ export const SettingsAndSeasonsView: React.FC = () => {
     chargeSingleDriverLicense,
     applySeasonCarryover,
     reactivateDriver,
-    adjustDiv2MarketValuesTo75Pct,
+    adjustDiv2MarketValuesTo60Pct,
   } = useLeague();
 
   const visitSummary = useMemo(() => {
@@ -1057,10 +1057,10 @@ export const SettingsAndSeasonsView: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => adjustDiv2MarketValuesTo75Pct()}
+                  onClick={() => adjustDiv2MarketValuesTo60Pct()}
                   className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#06B6D4]/45 text-[#22D3EE] hover:bg-[#06B6D4]/15 whitespace-nowrap cursor-pointer"
                 >
-                  Div-2-MW auf 75% anpassen
+                  Div-2-MW auf 60% anpassen
                 </button>
               </div>
             </div>

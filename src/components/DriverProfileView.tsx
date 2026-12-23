@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Cake,
+  ChevronDown,
   Coins,
   FileText,
   Flag,
@@ -152,12 +153,37 @@ export const DriverProfileView: React.FC<{
       ? '#EF4444'
       : displayTeam?.color ?? '#06B6D4';
 
-  const [statsScope, setStatsScope] = useState<'career' | 'season'>('career');
-  const scopedSeasonId = statsScope === 'season' ? activeSeason.id : undefined;
+  const [statsScope, setStatsScope] = useState<string>('career');
 
+  const sortedSeasons = useMemo(() => {
+    const parseCodeOrder = (code: string): number => {
+      const m = code.match(/^(\d{1,2})\/(\d{2})$/);
+      if (!m) return 0;
+      return Number(m[2]) * 100 + Number(m[1]);
+    };
+    return [...seasons].sort((a, b) => {
+      const diff = parseCodeOrder(b.code) - parseCodeOrder(a.code);
+      return diff !== 0 ? diff : b.code.localeCompare(a.code);
+    });
+  }, [seasons]);
+
+  const selectedScopeSeason =
+    statsScope === 'career' ? undefined : seasons.find((s) => s.id === statsScope);
+  const scopedSeasonId = selectedScopeSeason?.id;
+
+  // Always full career (Race 1 across all seasons up to today) for the Driver Card hero banner
+  const careerStats = useMemo(
+    () => computeDriverStats(driver, races, penalties),
+    [driver, races, penalties]
+  );
+
+  // Scoped stats for the detail cards & race history below (career or chosen season)
   const stats = useMemo(
-    () => computeDriverStats(driver, races, penalties, scopedSeasonId),
-    [driver, races, penalties, scopedSeasonId]
+    () =>
+      scopedSeasonId
+        ? computeDriverStats(driver, races, penalties, scopedSeasonId)
+        : careerStats,
+    [driver, races, penalties, scopedSeasonId, careerStats]
   );
 
   const careerMeta = useMemo(
@@ -438,9 +464,7 @@ export const DriverProfileView: React.FC<{
       p.reason.toLowerCase().includes('track')
   ).length;
 
-  const firstMarketLabel = driver.marketHistory[0]?.roundLabel
-    ? `Start ${activeSeason.code}`
-    : `Start`;
+  const firstMarketLabel = driver.marketHistory[0]?.roundLabel ?? 'Start';
   const lastMarketLabel =
     driver.marketHistory[driver.marketHistory.length - 1]?.roundLabel ?? 'Aktuell';
 
@@ -711,7 +735,7 @@ export const DriverProfileView: React.FC<{
                 OVR · Gesamt
               </div>
               <div className="font-display text-4xl sm:text-5xl font-bold leading-none text-white tabular-nums mt-0.5">
-                {stats.computedOvr}
+                {careerStats.computedOvr}
               </div>
             </div>
           </div>
@@ -744,7 +768,7 @@ export const DriverProfileView: React.FC<{
                 { label: 'REN', value: driver.racecraft },
                 { label: 'TEM', value: driver.pace },
                 { label: 'KON', value: driver.consistency },
-                { label: 'RTG', value: Math.round(stats.avgRating) },
+                { label: 'RTG', value: Math.round(careerStats.avgRating) },
                 { label: 'ERF', value: driver.experience },
               ].map((tile) => (
                 <div
@@ -766,33 +790,48 @@ export const DriverProfileView: React.FC<{
         {/* === 2. COMPACT STAT GRID (FORTLAUFEND / SAISON) === */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="text-[11px] font-medium tracking-[0.12em] text-slate-400 uppercase">
-            {statsScope === 'career'
-              ? 'Karriere-Statistiken · Fortlaufend über alle Saisons'
-              : `Saison-Statistiken · ${activeSeason.name}`}
+            {!selectedScopeSeason
+              ? 'Karriere-Statistiken · Fortlaufend ab Rennen 1 bis aktuell'
+              : `Saison-Statistiken · ${selectedScopeSeason.name}`}
           </div>
           <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#060A0E] border border-white/10">
             <button
               type="button"
               onClick={() => setStatsScope('career')}
               className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                statsScope === 'career'
+                !selectedScopeSeason
                   ? 'bg-[#06B6D4]/20 text-[#22D3EE] border border-[#06B6D4]/40'
                   : 'text-slate-400 hover:text-white border border-transparent'
               }`}
             >
               Gesamt (Fortlaufend)
             </button>
-            <button
-              type="button"
-              onClick={() => setStatsScope('season')}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                statsScope === 'season'
-                  ? 'bg-[#EAB308]/20 text-[#FACC15] border border-[#EAB308]/40'
-                  : 'text-slate-400 hover:text-white border border-transparent'
-              }`}
-            >
-              Nur {activeSeason.code}
-            </button>
+            <div className="relative flex items-center">
+              <select
+                aria-label="Saison für Statistiken auswählen"
+                value={selectedScopeSeason ? selectedScopeSeason.id : 'career'}
+                onChange={(e) => setStatsScope(e.target.value)}
+                className={`appearance-none pl-2.5 pr-7 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer focus:outline-none ${
+                  selectedScopeSeason
+                    ? 'bg-[#EAB308]/20 text-[#FACC15] border border-[#EAB308]/40'
+                    : 'bg-transparent text-slate-300 hover:text-white border border-transparent'
+                }`}
+              >
+                <option value="career" className="bg-[#0B1015] text-slate-300">
+                  Saison wählen…
+                </option>
+                {sortedSeasons.map((s) => (
+                  <option key={s.id} value={s.id} className="bg-[#0B1015] text-white">
+                    {s.name}{s.status === 'active' ? ' (Aktiv)' : ''}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className={`w-3.5 h-3.5 pointer-events-none absolute right-2 ${
+                  selectedScopeSeason ? 'text-[#FACC15]' : 'text-slate-400'
+                }`}
+              />
+            </div>
           </div>
         </div>
 
@@ -866,7 +905,7 @@ export const DriverProfileView: React.FC<{
               {driver.marketHistory.map((pt, idx) => (
                 <div key={`${pt.roundLabel}-${idx}`} className="flex items-center justify-between text-slate-300">
                   <span className="text-slate-400">
-                    {idx === 0 ? `Start ${activeSeason.code}` : pt.roundLabel}
+                    {pt.roundLabel}
                   </span>
                   <div className="flex items-center gap-3">
                     <span>{formatCurrency(pt.value)}</span>
@@ -978,15 +1017,15 @@ export const DriverProfileView: React.FC<{
             {raceHistory.length > RECENT_RACES_LIMIT
               ? `Letzte ${RECENT_RACES_LIMIT} von ${raceHistory.length} Einsätzen`
               : `${raceHistory.length} Einsätze`}{' '}
-            · {statsScope === 'career' ? 'Alle Saisons (Fortlaufend)' : activeSeason.name}
+            · {!selectedScopeSeason ? 'Alle Saisons (Fortlaufend)' : selectedScopeSeason.name}
           </span>
         </div>
 
         {raceHistory.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-400">
-            {statsScope === 'career'
+            {!selectedScopeSeason
               ? 'Noch keine absolvierten Rennen.'
-              : `Keine absolvierten Rennen in ${activeSeason.name}.`}
+              : `Keine absolvierten Rennen in ${selectedScopeSeason.name}.`}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -994,7 +1033,7 @@ export const DriverProfileView: React.FC<{
               <thead className="bg-[#080C10] text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/[0.07]">
                 <tr>
                   <th className="px-5 py-3 font-medium">Datum</th>
-                  {statsScope === 'career' && <th className="px-4 py-3 font-medium">Saison</th>}
+                  {!selectedScopeSeason && <th className="px-4 py-3 font-medium">Saison</th>}
                   <th className="px-4 py-3 font-medium">Runde</th>
                   <th className="px-4 py-3 font-medium">Strecke</th>
                   <th className="px-4 py-3 font-medium">Wetter</th>
@@ -1014,7 +1053,7 @@ export const DriverProfileView: React.FC<{
                       <td className="px-5 py-3 font-mono text-xs text-slate-400 whitespace-nowrap">
                         {formatDateDE(race.date)}
                       </td>
-                      {statsScope === 'career' && (
+                      {!selectedScopeSeason && (
                         <td className="px-4 py-3 font-mono text-xs text-[#22D3EE] whitespace-nowrap">
                           {raceSeason?.code ?? race.seasonId}
                         </td>

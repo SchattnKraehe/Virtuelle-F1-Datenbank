@@ -4,9 +4,11 @@ import {
   Driver,
   DriverStandingRow,
   License,
+  MarketHistoryPoint,
   Penalty,
   Race,
   RaceResultEntry,
+  Season,
   SettingsSnapshot,
   Team,
 } from './types';
@@ -930,18 +932,26 @@ export function getDriverDisplayTeam(
   };
 }
 
+export const DIV2_MARKET_VALUE_RATIO = 0.6;
+
 export function computeDiv2AdjustedMarketValues(drivers: Driver[]): Driver[] {
   const div1 = drivers.filter((d) => d.division === 1 && !d.archived);
-  const div2 = drivers.filter((d) => d.division === 2);
+  const div2 = drivers.filter((d) => d.division === 2 && !d.archived);
   if (!div1.length || !div2.length) return drivers;
   const div1Avg = div1.reduce((s, d) => s + d.marketValue, 0) / div1.length;
   const div2Avg = div2.reduce((s, d) => s + d.marketValue, 0) / div2.length;
-  const targetAvg = div1Avg * 0.75;
-  if (div2Avg <= 0 || div2Avg >= targetAvg * 0.995) return drivers;
-  const factor = targetAvg / div2Avg;
+  const targetAvg = div1Avg * DIV2_MARKET_VALUE_RATIO;
+  if (div2Avg <= 0 || Math.abs(div2Avg - targetAvg) / targetAvg < 0.005) return drivers;
+  const excessAvg = div2Avg - MARKET_VALUE_MIN;
+  const targetExcess = Math.max(0, targetAvg - MARKET_VALUE_MIN);
+  const excessScale = excessAvg > 0 ? targetExcess / excessAvg : DIV2_MARKET_VALUE_RATIO;
   return drivers.map((d) => {
     if (d.division !== 2) return d;
-    const nextValue = Math.round((d.marketValue * factor) / 100_000) * 100_000;
+    const scaled =
+      excessAvg > 0
+        ? MARKET_VALUE_MIN + (d.marketValue - MARKET_VALUE_MIN) * excessScale
+        : d.marketValue * (targetAvg / div2Avg);
+    const nextValue = Math.max(MARKET_VALUE_MIN, Math.round(scaled / 100_000) * 100_000);
     const history = d.marketHistory.map((h, i) =>
       i === d.marketHistory.length - 1
         ? { ...h, value: nextValue, delta: nextValue - (d.marketHistory[i - 1]?.value ?? h.value) }
@@ -1003,6 +1013,333 @@ export function rescaleMarketValues(
         : h
     );
     return { ...d, marketValue: nextValue, marketHistory: history };
+  });
+}
+
+interface CareerAttributeSnapshot {
+  pace: number;
+  racecraft: number;
+  consistency: number;
+  experience: number;
+  baseOvr: number;
+  exactOvr: number;
+}
+
+function computeAttributesFromEntries(
+  entries: Array<{ race: Race; res: RaceResultEntry }>,
+  seasonDivCountMap: Map<string, number>,
+  totalWmDeduction: number
+): CareerAttributeSnapshot {
+  const n = entries.length;
+  const finished = entries.filter((e) => !e.res.dnf && !e.res.dsq);
+  const dsqs = entries.filter((e) => e.res.dsq).length;
+
+  let gridSum = 0;
+  let perfSum = 0;
+  let penSecSum = 0;
+  let divOffsetSum = 0;
+  let poles = 0;
+  let fastestLaps = 0;
+  let wins = 0;
+  let podiums = 0;
+  let dotds = 0;
+  const seasonSet = new Set<string>();
+
+  entries.forEach(({ race, res }) => {
+    gridSum += res.gridPos;
+    perfSum += res.performanceScore;
+    penSecSum += Math.max(0, res.penaltySec ?? 0);
+    const divCount = seasonDivCountMap.get(race.seasonId) ?? 1;
+    if (divCount > 1 && race.division > 1) {
+      divOffsetSum -= 6.0;
+    }
+    if (res.gridPos === 1) poles += 1;
+    if (res.fastestLap) fastestLaps += 1;
+    if (res.dotd) dotds += 1;
+    if (!res.dnf && !res.dsq) {
+      if (res.finishPos === 1) wins += 1;
+      if (res.finishPos <= 3) podiums += 1;
+    }
+    seasonSet.add(race.seasonId);
+  });
+
+  const avgGrid = gridSum / n;
+  const avgPerf = perfSum / n;
+  const avgPenSec = penSecSum / n;
+  const avgDivOffset = divOffsetSum / n;
+  const finishRate = finished.length / n;
+  const dsqRate = dsqs / n;
+
+  const avgFinish =
+    finished.length > 0
+      ? finished.reduce((s, e) => s + e.res.finishPos, 0) / finished.length
+      : 16;
+  const avgGain =
+    finished.length > 0
+      ? finished.reduce((s, e) => s + (e.res.gridPos - e.res.finishPos), 0) / finished.length
+      : -2;
+
+  let finishStdDev = 0;
+  if (finished.length > 1) {
+    const variance =
+      finished.reduce((s, e) => s + Math.pow(e.res.finishPos - avgFinish, 2), 0) / finished.length;
+    finishStdDev = Math.sqrt(variance);
+  }
+
+  const polesRate = poles / n;
+  const flRate = fastestLaps / n;
+  const winRate = wins / n;
+  const podiumRate = podiums / n;
+  const dotdRate = dotds / n;
+  const wmDedPerRace = totalWmDeduction / n;
+
+  // TEM (Tempo / Pace)
+  const gridPace = clamp(96 - (avgGrid - 1) * 1.9, 58, 96);
+  const rawPace =
+    gridPace * 0.45 +
+    clamp(avgPerf, 58, 98) * 0.55 +
+    polesRate * 6 +
+    flRate * 4 +
+    avgDivOffset;
+
+  // REN (Racecraft / Zweikampf)
+  const finishPace = clamp(96 - (avgFinish - 1) * 1.85, 58, 96);
+  const gainBonus = clamp(avgGain * 1.15, -4, 6.5);
+  const rawRacecraft =
+    finishPace * 0.42 +
+    clamp(avgPerf, 58, 98) * 0.58 +
+    gainBonus +
+    winRate * 5 +
+    podiumRate * 2.5 +
+    dotdRate * 4 +
+    avgDivOffset;
+
+  // KON (Konstanz / Consistency)
+  const rawConsistency =
+    60 +
+    finishRate * 32 -
+    Math.min(finishStdDev * 1.1, 10) -
+    Math.min(avgPenSec * 0.85, 9) -
+    dsqRate * 14 -
+    Math.min(wmDedPerRace * 1.5, 6);
+
+  // Small-sample smoothing (N < 5 blends smoothly with neutral 74 baseline)
+  const sampleWeight = Math.min(1, n / 5);
+  const baseline = 74;
+  const pace = Math.round(clamp(baseline + (rawPace - baseline) * sampleWeight, 58, 99));
+  const racecraft = Math.round(clamp(baseline + (rawRacecraft - baseline) * sampleWeight, 58, 99));
+  const consistency = Math.round(
+    clamp(baseline + (rawConsistency - baseline) * sampleWeight, 58, 99)
+  );
+  const experience = Math.round(
+    clamp(62 + Math.sqrt(n) * 5.6 + Math.min(seasonSet.size, 5) * 2.2, 60, 99)
+  );
+
+  const exactOvr = clamp(
+    pace * 0.34 + racecraft * 0.32 + consistency * 0.22 + experience * 0.12,
+    40,
+    MARKET_VALUE_OVR_MAX
+  );
+  const baseOvr = Math.round(exactOvr);
+
+  return { pace, racecraft, consistency, experience, baseOvr, exactOvr };
+}
+
+/**
+ * Live career computation of REN (racecraft), TEM (pace), KON (consistency),
+ * ERF (experience), OVR (baseOvr), marketValue & chronological marketHistory
+ * across ALL completed races from Race 1 of Saison 01/26 up to today.
+ * Drivers with 0 completed races retain their base attributes.
+ */
+export function applyCareerRatingsAndMarketValues(
+  drivers: Driver[],
+  races: Race[],
+  penalties: Penalty[],
+  seasons: Season[]
+): Driver[] {
+  if (!drivers.length) return drivers;
+
+  const completedRaces = races
+    .filter((r) => r.status === 'completed')
+    .sort((a, b) => a.date.localeCompare(b.date) || a.round - b.round);
+
+  if (!completedRaces.length) return drivers;
+
+  const seasonDivCountMap = new Map<string, number>();
+  const seasonCodeMap = new Map<string, string>();
+  seasons.forEach((s) => {
+    seasonDivCountMap.set(s.id, s.divisionCount ?? 1);
+    seasonCodeMap.set(s.id, s.code || s.name);
+  });
+
+  // Group chronological race entries per driver
+  const entriesByDriver = new Map<string, Array<{ race: Race; res: RaceResultEntry }>>();
+  completedRaces.forEach((race) => {
+    race.results.forEach((res) => {
+      const list = entriesByDriver.get(res.driverId);
+      if (list) list.push({ race, res });
+      else entriesByDriver.set(res.driverId, [{ race, res }]);
+    });
+  });
+
+  // Confirmed WM point deductions per driver (total career)
+  const wmDedByDriver = new Map<string, number>();
+  penalties.forEach((p) => {
+    if (p.status !== 'Bestätigt') return;
+    const ded = Math.max(0, p.wmPointsDeduction ?? 0);
+    if (ded > 0) {
+      wmDedByDriver.set(p.driverId, (wmDedByDriver.get(p.driverId) ?? 0) + ded);
+    }
+  });
+
+  // 1. Compute live career attributes + Div-2 race share for every driver
+  const computedAttrs = drivers.map((drv) => {
+    const entries = entriesByDriver.get(drv.id) ?? [];
+    if (entries.length === 0) {
+      const exactOvr = getDriverExactOvr(drv);
+      const d2Share = drv.division > 1 ? 1 : 0;
+      return {
+        drv,
+        entries,
+        d2Share,
+        attrs: {
+          pace: drv.pace,
+          racecraft: drv.racecraft,
+          consistency: drv.consistency,
+          experience: drv.experience,
+          baseOvr: Math.round(exactOvr),
+          exactOvr,
+        },
+      };
+    }
+    const d2Races = entries.filter(
+      ({ race }) => (seasonDivCountMap.get(race.seasonId) ?? 1) > 1 && race.division > 1
+    ).length;
+    const d2Share = d2Races / entries.length;
+    const attrs = computeAttributesFromEntries(
+      entries,
+      seasonDivCountMap,
+      wmDedByDriver.get(drv.id) ?? 0
+    );
+    return { drv, entries, d2Share, attrs };
+  });
+
+  // 2. Determine league-wide OVR floor across active (non-archived) drivers
+  const activeItems = computedAttrs.filter((item) => !item.drv.archived);
+  const activeOvrs = activeItems.map((item) => item.attrs.exactOvr);
+  const allOvrs = computedAttrs.map((item) => item.attrs.exactOvr);
+  const minOvr = activeOvrs.length > 0 ? Math.min(...activeOvrs) : Math.min(...allOvrs);
+
+  // 2b. Calibrate Division-2 market value scaling so Div-2 average = 60% of Div-1 average
+  // while preserving the 25 Mio. € league floor and smooth blending for drivers who race in both divisions.
+  const d1Pool = activeItems.filter((item) => item.entries.length > 0 && item.d2Share <= 0.5);
+  const d2Pool = activeItems.filter((item) => item.entries.length > 0 && item.d2Share > 0.5);
+  let div2ExcessScale = DIV2_MARKET_VALUE_RATIO;
+  if (d1Pool.length > 0 && d2Pool.length > 0) {
+    const d1RawAvg =
+      d1Pool.reduce(
+        (s, item) =>
+          s + computeMarketValueFromOvr(item.attrs.exactOvr, minOvr, MARKET_VALUE_MIN, MARKET_VALUE_MAX),
+        0
+      ) / d1Pool.length;
+    const targetD2Avg = d1RawAvg * DIV2_MARKET_VALUE_RATIO;
+    const d2RawAvg =
+      d2Pool.reduce(
+        (s, item) =>
+          s + computeMarketValueFromOvr(item.attrs.exactOvr, minOvr, MARKET_VALUE_MIN, MARKET_VALUE_MAX),
+        0
+      ) / d2Pool.length;
+    const d2WeightedExcess =
+      d2Pool.reduce((s, item) => {
+        const raw = computeMarketValueFromOvr(
+          item.attrs.exactOvr,
+          minOvr,
+          MARKET_VALUE_MIN,
+          MARKET_VALUE_MAX
+        );
+        return s + item.d2Share * (raw - MARKET_VALUE_MIN);
+      }, 0) / d2Pool.length;
+    if (d2WeightedExcess > 0) {
+      div2ExcessScale = clamp(1 - (d2RawAvg - targetD2Avg) / d2WeightedExcess, 0.15, 1);
+    }
+  }
+
+  const computeScaledMarketValue = (exactOvr: number, d2Share: number): number => {
+    const raw = computeMarketValueFromOvr(exactOvr, minOvr, MARKET_VALUE_MIN, MARKET_VALUE_MAX);
+    if (d2Share <= 0) return raw;
+    const div2Adjusted = MARKET_VALUE_MIN + (raw - MARKET_VALUE_MIN) * div2ExcessScale;
+    const blended = raw * (1 - d2Share) + div2Adjusted * d2Share;
+    return Math.max(MARKET_VALUE_MIN, Math.round(blended / 100_000) * 100_000);
+  };
+
+  // 3. Map final marketValue + chronological career marketHistory
+  return computedAttrs.map(({ drv, entries, d2Share, attrs }) => {
+    const marketValue = computeScaledMarketValue(attrs.exactOvr, d2Share);
+
+    let marketHistory: MarketHistoryPoint[];
+    if (entries.length === 0) {
+      const startVal = Math.max(MARKET_VALUE_MIN, Math.round((marketValue * 0.96) / 100_000) * 100_000);
+      marketHistory = [
+        { roundLabel: 'Start', seasonId: seasons[seasons.length - 1]?.id ?? 's03-26', value: startVal, delta: 0 },
+        { roundLabel: 'Aktuell', seasonId: seasons[seasons.length - 1]?.id ?? 's03-26', value: marketValue, delta: marketValue - startVal },
+      ];
+    } else {
+      // Sample up to ~10 chronological checkpoints across career (always including first & last race)
+      const total = entries.length;
+      const indices: number[] = [];
+      if (total <= 10) {
+        for (let i = 0; i < total; i++) indices.push(i);
+      } else {
+        const step = (total - 1) / 9;
+        for (let k = 0; k < 10; k++) {
+          const idx = Math.round(k * step);
+          if (indices[indices.length - 1] !== idx) indices.push(idx);
+        }
+        if (indices[indices.length - 1] !== total - 1) indices.push(total - 1);
+      }
+
+      const rawPoints: Array<{ roundLabel: string; seasonId: string; value: number }> = [];
+      const totalWm = wmDedByDriver.get(drv.id) ?? 0;
+
+      indices.forEach((endIdx) => {
+        const slice = entries.slice(0, endIdx + 1);
+        const lastEntry = slice[slice.length - 1];
+        const sCode = seasonCodeMap.get(lastEntry.race.seasonId) ?? lastEntry.race.seasonId;
+        const partialWm = Math.round((totalWm * slice.length) / total);
+        const sliceD2Share =
+          slice.filter(
+            ({ race }) => (seasonDivCountMap.get(race.seasonId) ?? 1) > 1 && race.division > 1
+          ).length / slice.length;
+        const snap =
+          endIdx === total - 1
+            ? attrs
+            : computeAttributesFromEntries(slice, seasonDivCountMap, partialWm);
+        const val = computeScaledMarketValue(snap.exactOvr, sliceD2Share);
+        rawPoints.push({
+          roundLabel: `${sCode} R${lastEntry.race.round}`,
+          seasonId: lastEntry.race.seasonId,
+          value: val,
+        });
+      });
+
+      marketHistory = rawPoints.map((pt, idx) => ({
+        roundLabel: pt.roundLabel,
+        seasonId: pt.seasonId,
+        value: pt.value,
+        delta: idx === 0 ? 0 : pt.value - rawPoints[idx - 1].value,
+      }));
+    }
+
+    return {
+      ...drv,
+      pace: attrs.pace,
+      racecraft: attrs.racecraft,
+      consistency: attrs.consistency,
+      experience: attrs.experience,
+      baseOvr: attrs.baseOvr,
+      marketValue,
+      marketHistory,
+    };
   });
 }
 

@@ -55,7 +55,7 @@ export const MarketValuesView: React.FC = () => {
     selectedDivision,
     openDriverProfile,
     isAdminMode,
-    adjustDiv2MarketValuesTo75Pct,
+    adjustDiv2MarketValuesTo60Pct,
     rescaleMarketValuesToSpan,
   } = useLeague();
 
@@ -170,10 +170,10 @@ export const MarketValuesView: React.FC = () => {
             {isAdminMode && hasDiv2 && (
               <button
                 type="button"
-                onClick={() => adjustDiv2MarketValuesTo75Pct()}
+                onClick={() => adjustDiv2MarketValuesTo60Pct()}
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#EAB308]/15 border border-[#EAB308]/45 text-[#FDE047] hover:bg-[#EAB308]/25 whitespace-nowrap cursor-pointer"
               >
-                Div-2-MW auf 75% anpassen
+                Div-2-MW auf 60% anpassen
               </button>
             )}
             {isAdminMode && (

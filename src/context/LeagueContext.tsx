@@ -49,6 +49,7 @@ import {
   saveTeamSeasonSheetsForSeason,
 } from '../lib/teamFinancesRules';
 import {
+  applyCareerRatingsAndMarketValues,
   calculateRacePerformance,
   computeDiv2AdjustedMarketValues,
   findDriverNumberConflict,
@@ -481,7 +482,7 @@ interface LeagueContextValue {
   upsertLoan: (loan: DriverLoan) => Promise<void>;
   applySeasonCarryover: (keepDriverIds: string[], seasonId: string) => Promise<void>;
   reactivateDriver: (driverId: string) => Promise<void>;
-  adjustDiv2MarketValuesTo75Pct: () => Promise<void>;
+  adjustDiv2MarketValuesTo60Pct: () => Promise<void>;
   rescaleMarketValuesToSpan: () => Promise<void>;
   upsertPenalty: (penalty: Penalty) => Promise<void>;
   deletePenalty: (penaltyId: string) => Promise<void>;
@@ -3254,11 +3255,11 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [drivers, finances, licenses, activeSeason, persistAdminDoc, pushToast]
   );
 
-  const adjustDiv2MarketValuesTo75Pct = useCallback(async () => {
+  const adjustDiv2MarketValuesTo60Pct = useCallback(async () => {
     const adjusted = computeDiv2AdjustedMarketValues(drivers);
     const changed = adjusted.filter((d, idx) => d.marketValue !== drivers[idx]?.marketValue);
     if (changed.length === 0) {
-      pushToast('Division-2-Marktwerte liegen bereits bei mindestens 75% vom Div-1-Schnitt', 'cyan');
+      pushToast('Division-2-Marktwerte liegen bereits bei 60% vom Div-1-Schnitt', 'cyan');
       return;
     }
     const now = new Date().toISOString();
@@ -3271,7 +3272,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .filter((d, idx) => d.marketValue !== drivers[idx]?.marketValue)
         .map((d) => persistAdminDoc('drivers', d.id, d))
     );
-    pushToast(`${changed.length} Div-2-Marktwerte auf 75% vom Div-1-Schnitt erhöht`, 'gold');
+    pushToast(`${changed.length} Div-2-Marktwerte auf 60% vom Div-1-Schnitt angepasst`, 'gold');
   }, [drivers, persistAdminDoc, pushToast]);
 
   const rescaleMarketValuesToSpan = useCallback(async () => {
@@ -4367,6 +4368,12 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushToast('Beispieldaten wurden zurückgesetzt', 'cyan');
   }, [pushToast]);
 
+  // Live career ratings (REN, TEM, KON, ERF, OVR) & market values from Race 1 of Season 01/26 to today
+  const computedDrivers = useMemo(
+    () => applyCareerRatingsAndMarketValues(drivers, races, penalties, seasons),
+    [drivers, races, penalties, seasons]
+  );
+
   return (
     <LeagueContext.Provider
       value={{
@@ -4383,7 +4390,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setSelectedDivision,
         seasons,
         teams,
-        drivers,
+        drivers: computedDrivers,
         races,
         raceRegistrations,
         finances,
@@ -4435,7 +4442,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         upsertLoan,
         applySeasonCarryover,
         reactivateDriver,
-        adjustDiv2MarketValuesTo75Pct,
+        adjustDiv2MarketValuesTo60Pct,
         rescaleMarketValuesToSpan,
         upsertPenalty,
         deletePenalty,
