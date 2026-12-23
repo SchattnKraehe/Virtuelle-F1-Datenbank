@@ -28,7 +28,6 @@ import {
 import { useLeague } from '../context/LeagueContext';
 import {
   computeDriverStats,
-  countryCodeToFlag,
   findDriverNumberConflict,
   findNextFreeDriverNumber,
   formatCurrency,
@@ -199,20 +198,33 @@ export const DriverProfileView: React.FC<{
     [hasMultipleDivisions, raceHistory, seasons]
   );
 
-  // Vehicles driven counts
+  const RECENT_RACES_LIMIT = 6;
+
+  const recentRaceHistory = useMemo(
+    () => [...raceHistory].reverse().slice(0, RECENT_RACES_LIMIT),
+    [raceHistory]
+  );
+
+  // Vehicles driven counts — ordered by most recently driven team first
   const drivenCars = useMemo(() => {
-    const counts = new Map<string, number>();
-    raceHistory.forEach(({ res }) => {
+    const map = new Map<string, { count: number; lastIndex: number }>();
+    raceHistory.forEach(({ res }, idx) => {
       const key = res.teamId || 'free-agent';
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const existing = map.get(key);
+      map.set(key, {
+        count: (existing?.count ?? 0) + 1,
+        lastIndex: idx,
+      });
     });
-    if (counts.size === 0 && driver.teamId) {
-      counts.set(driver.teamId, 0);
+    if (map.size === 0 && driver.teamId) {
+      map.set(driver.teamId, { count: 0, lastIndex: 0 });
     }
-    return Array.from(counts.entries()).map(([tid, count]) => ({
-      team: teams.find((t) => t.id === tid),
-      count,
-    }));
+    return Array.from(map.entries())
+      .sort((a, b) => b[1].lastIndex - a[1].lastIndex)
+      .map(([tid, meta]) => ({
+        team: teams.find((t) => t.id === tid),
+        count: meta.count,
+      }));
   }, [raceHistory, teams, driver.teamId]);
 
   const driverTransactions = useMemo(
@@ -963,8 +975,10 @@ export const DriverProfileView: React.FC<{
             Rennhistorie &amp; Strecken
           </h3>
           <span className="text-xs font-mono text-slate-400 tabular-nums">
-            {raceHistory.length} Einsätze ·{' '}
-            {statsScope === 'career' ? 'Alle Saisons (Fortlaufend)' : activeSeason.name}
+            {raceHistory.length > RECENT_RACES_LIMIT
+              ? `Letzte ${RECENT_RACES_LIMIT} von ${raceHistory.length} Einsätzen`
+              : `${raceHistory.length} Einsätze`}{' '}
+            · {statsScope === 'career' ? 'Alle Saisons (Fortlaufend)' : activeSeason.name}
           </span>
         </div>
 
@@ -992,7 +1006,7 @@ export const DriverProfileView: React.FC<{
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06] tabular-nums">
-                {raceHistory.map(({ race, res }) => {
+                {recentRaceHistory.map(({ race, res }) => {
                   const weatherMeta = getWeatherMeta(race.weather);
                   const raceSeason = seasons.find((s) => s.id === race.seasonId);
                   return (
@@ -1007,7 +1021,10 @@ export const DriverProfileView: React.FC<{
                       )}
                       <td className="px-4 py-3 font-mono text-xs text-slate-300">R{race.round}</td>
                       <td className="px-4 py-3 font-medium text-white whitespace-nowrap">
-                        {countryCodeToFlag(race.countryCode)} {race.name}
+                        <span className="inline-flex items-center gap-2">
+                          <CountryFlag code={race.countryCode} alt={race.name} className="w-4 h-3" />
+                          <span>{race.name}</span>
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-300 whitespace-nowrap">
                         <span>{weatherMeta.emoji} {weatherMeta.shortLabel}</span>
