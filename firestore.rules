@@ -275,7 +275,15 @@ service cloud.firestore {
         isAdmin() ||
         (
           isVerified() &&
-          existing().ownerUid == request.auth.uid &&
+          (
+            existing().ownerUid == request.auth.uid ||
+            (
+              exists(/databases/$(database)/documents/userAccounts/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.role == 'driver' &&
+              get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.status == 'active' &&
+              get(/databases/$(database)/documents/userAccounts/$(request.auth.uid)).data.linkedDriverId == driverId
+            )
+          ) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'number', 'countryCode', 'countryName', 'helmetUrl', 'avatarUrl', 'displayImageMode', 'dna', 'strength', 'eaName', 'psnName', 'discordName', 'showGamertagsOnProfile', 'birthDate', 'showBirthdayOnProfile', 'f1Since', 'isBlankProfile', 'updatedAt'

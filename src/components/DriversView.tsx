@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { LayoutGrid, Plus, Search, ShieldCheck, ShieldOff, UserSquare2 } from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
 import {
@@ -52,6 +52,12 @@ export const DriversView: React.FC = () => {
   const [otherOpen, setOtherOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'dossier' | 'grid'>('dossier');
   const [createOpen, setCreateOpen] = useState(false);
+
+  useEffect(() => {
+    if (selectedDriverId) {
+      setViewMode('dossier');
+    }
+  }, [selectedDriverId]);
 
   const [newName, setNewName] = useState('');
   const [newNumber, setNewNumber] = useState('99');

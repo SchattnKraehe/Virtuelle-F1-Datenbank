@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -104,6 +104,8 @@ export const DriverProfileView: React.FC<{
     loans,
     canEditDriver,
     isAdminMode,
+    driverProfileAutoEdit,
+    clearDriverProfileAutoEdit,
     upsertDriver,
     saveDriverContract,
     terminateDriverContract,
@@ -123,6 +125,10 @@ export const DriverProfileView: React.FC<{
   const [deleting, setDeleting] = useState(false);
   const [draft, setDraft] = useState<Driver>(driver);
   const [bookLicenseOnSave, setBookLicenseOnSave] = useState(false);
+
+  useEffect(() => {
+    setDraft(driver);
+  }, [driver.id]);
 
   const paidLicenseThisSeason = hasPaidLicenseForSeason(driver.id, activeSeason.id);
   const licenseFee =
@@ -270,6 +276,15 @@ export const DriverProfileView: React.FC<{
 
   const editable = canEditDriver(driver);
 
+  useEffect(() => {
+    if (driverProfileAutoEdit && editable) {
+      setDraft({ ...driver });
+      setBookLicenseOnSave(false);
+      setEditOpen(true);
+      clearDriverProfileAutoEdit();
+    }
+  }, [driverProfileAutoEdit, editable, driver, clearDriverProfileAutoEdit]);
+
   const draftIsActive =
     !draft.archived &&
     draft.status !== 'Nicht verfügbar' &&
@@ -362,7 +377,11 @@ export const DriverProfileView: React.FC<{
         ? 'Teamfahrer'
         : 'Free Agent';
 
-    if (normalizedStatus === 'Teamfahrer' && normalizedTeamId) {
+    const teamOrDivisionChanged =
+      normalizedTeamId !== driver.teamId ||
+      draft.division !== driver.division ||
+      normalizedStatus !== driver.status;
+    if (isAdminMode && teamOrDivisionChanged && normalizedStatus === 'Teamfahrer' && normalizedTeamId) {
       const taken = getTeamDivisionDrivers(drivers, normalizedTeamId, draft.division, driver.id).length;
       if (taken >= MAX_DRIVERS_PER_TEAM_PER_DIVISION) {
         return;
@@ -625,7 +644,7 @@ export const DriverProfileView: React.FC<{
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#06B6D4]/15 border border-[#06B6D4]/50 text-[#22D3EE] hover:bg-[#06B6D4]/25 transition-colors cursor-pointer"
               >
                 <Pencil className="w-3.5 h-3.5" />
-                <span>Bearbeiten</span>
+                <span>{isAdminMode ? 'Bearbeiten' : 'Mein Profil bearbeiten'}</span>
               </button>
             )}
             {isAdminMode && (
@@ -1365,7 +1384,7 @@ export const DriverProfileView: React.FC<{
         subtitle={
           isAdminMode
             ? 'Admin-Modus: Alle Attribute, Nationalität, Helm, Profilbild, Team & Ratings bearbeitbar'
-            : 'Fahrer-Modus: Name, Nummer, Nationalität, Helm-Design & eigenes Profilbild anpassen'
+            : 'Fahrer-Modus: Name, Nummer, Nationalität, Geburtstag, Gaming-IDs, Helm & Profilbild anpassen'
         }
       >
         <form onSubmit={handleSaveProfile} className="space-y-5">
@@ -1565,7 +1584,7 @@ export const DriverProfileView: React.FC<{
                   type="date"
                   value={draft.birthDate ?? ''}
                   onChange={(e) => setDraft({ ...draft, birthDate: e.target.value })}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white font-mono focus:outline-none focus:border-[#06B6D4]"
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#060A0E] border border-white/10 text-white font-mono [color-scheme:dark] focus:outline-none focus:border-[#06B6D4]"
                 />
               </div>
             </div>

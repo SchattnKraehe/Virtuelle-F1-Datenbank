@@ -59,18 +59,34 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     activeSeasonId,
     setActiveSeasonId,
     teams,
+    drivers,
+    user,
+    currentUserAccount,
     role,
+    activeDriverId,
     activeTeamId,
     isAdminMode,
     isCloudAdmin,
     pendingUsersCount,
     toggleAdminMode,
     setLoginModalOpen,
+    openDriverProfile,
     toasts,
     dismissToast,
   } = useLeague();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const linkedDriver = user
+    ? drivers.find(
+        (d) =>
+          (activeDriverId && d.id === activeDriverId) ||
+          (currentUserAccount?.linkedDriverId && d.id === currentUserAccount.linkedDriverId) ||
+          (d.ownerUid && d.ownerUid === user.uid)
+      )
+    : activeDriverId
+      ? drivers.find((d) => d.id === activeDriverId)
+      : undefined;
 
   const handleNav = (id: NavRoute) => {
     setRoute(id);
@@ -123,6 +139,30 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
       {/* Navigation groups */}
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        {linkedDriver && (
+          <div className="rounded-lg bg-[#06B6D4]/10 border border-[#06B6D4]/35 p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#22D3EE]">
+                Mein Fahrerprofil
+              </span>
+              <span className="font-mono text-[10px] text-slate-300">#{linkedDriver.number}</span>
+            </div>
+            <div className="text-xs font-semibold text-white truncate px-1">
+              {linkedDriver.name}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                openDriverProfile(linkedDriver.id, { autoEdit: true });
+                setMobileMenuOpen(false);
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-[#06B6D4] text-[#041218] hover:bg-[#22D3EE] transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Profil bearbeiten</span>
+            </button>
+          </div>
+        )}
         <div>
           <div className="px-3 mb-2 flex items-center justify-between text-[11px] font-medium">
             <span className="text-slate-500">Aktuelle Saison</span>
@@ -241,7 +281,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         : role === 'team_principal'
           ? `Teamchef · ${activeTeam?.shortName ?? 'Team'}`
           : role === 'driver'
-            ? 'Fahrer'
+            ? linkedDriver
+              ? `Fahrer · ${linkedDriver.name}`
+              : 'Fahrer'
             : 'Besucher';
 
   return (
@@ -322,8 +364,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         : 'border-white/12 text-slate-200 bg-[#0D1318] hover:border-white/25'
               }`}
             >
-              <UserCircle2 className="w-4 h-4" />
-              <span>{roleLabel}</span>
+              <UserCircle2 className="w-4 h-4 shrink-0" />
+              <span className="max-w-[130px] sm:max-w-[190px] truncate">{roleLabel}</span>
             </button>
           </div>
         </header>

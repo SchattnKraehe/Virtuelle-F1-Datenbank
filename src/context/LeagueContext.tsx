@@ -371,7 +371,9 @@ interface LeagueContextValue {
   route: NavRoute;
   setRoute: (route: NavRoute) => void;
   selectedDriverId: string | null;
-  openDriverProfile: (driverId: string) => void;
+  driverProfileAutoEdit: boolean;
+  clearDriverProfileAutoEdit: () => void;
+  openDriverProfile: (driverId: string, options?: { autoEdit?: boolean }) => void;
   closeDriverProfile: () => void;
   activeSeasonId: string;
   setActiveSeasonId: (seasonId: string) => void;
@@ -567,6 +569,7 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [route, setRouteRaw] = useState<NavRoute>('dashboard');
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
+  const [driverProfileAutoEdit, setDriverProfileAutoEdit] = useState(false);
   const [activeSeasonId, setActiveSeasonIdRaw] = useState<string>(() =>
     pickDefaultSeasonId(initial.seasons)
   );
@@ -1097,25 +1100,33 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setRoute = useCallback((nextRoute: NavRoute) => {
     setRouteRaw(nextRoute);
     setSelectedDriverId(null);
+    setDriverProfileAutoEdit(false);
   }, []);
 
-  const openDriverProfile = useCallback((driverId: string) => {
+  const openDriverProfile = useCallback((driverId: string, options?: { autoEdit?: boolean }) => {
     setSelectedDriverId(driverId);
+    setDriverProfileAutoEdit(Boolean(options?.autoEdit));
     setRouteRaw('drivers');
+  }, []);
+
+  const clearDriverProfileAutoEdit = useCallback(() => {
+    setDriverProfileAutoEdit(false);
   }, []);
 
   const closeDriverProfile = useCallback(() => {
     setSelectedDriverId(null);
+    setDriverProfileAutoEdit(false);
   }, []);
 
   const canEditDriver = useCallback(
     (driver: Driver) => {
       if (role === 'admin') return true;
       if (role === 'driver' && activeDriverId && driver.id === activeDriverId) return true;
+      if (currentUserAccount?.linkedDriverId && driver.id === currentUserAccount.linkedDriverId) return true;
       if (user && driver.ownerUid && driver.ownerUid === user.uid) return true;
       return false;
     },
-    [role, activeDriverId, user]
+    [role, activeDriverId, currentUserAccount?.linkedDriverId, user]
   );
 
   const canManageTeam = useCallback(
@@ -1651,22 +1662,6 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const normalizedTeamId = driver.status === 'Teamfahrer' ? driver.teamId : '';
       const normalizedStatus =
         driver.status === 'Teamfahrer' && !normalizedTeamId ? 'Free Agent' : driver.status;
-      if (normalizedStatus === 'Teamfahrer' && normalizedTeamId) {
-        const currentTeamDrivers = getTeamDivisionDrivers(
-          drivers,
-          normalizedTeamId,
-          driver.division,
-          driver.id
-        );
-        if (currentTeamDrivers.length >= MAX_DRIVERS_PER_TEAM_PER_DIVISION) {
-          const teamName = teams.find((t) => t.id === normalizedTeamId)?.name ?? normalizedTeamId;
-          pushToast(
-            `${teamName} hat in Division ${driver.division} bereits ${MAX_DRIVERS_PER_TEAM_PER_DIVISION} Fahrer (Maximum).`,
-            'red'
-          );
-          return false;
-        }
-      }
       const cleanNumber = Math.max(0, Math.min(999, Math.round(Number(driver.number) || 0)));
       const cleanEa = (driver.eaName ?? '').trim().slice(0, 64);
       const cleanPsn = (driver.psnName ?? '').trim().slice(0, 64);
@@ -1688,6 +1683,27 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: new Date().toISOString(),
       };
       const existingDriver = drivers.find((d) => d.id === updated.id);
+      const teamOrDivisionChanged =
+        !existingDriver ||
+        existingDriver.teamId !== normalizedTeamId ||
+        existingDriver.division !== driver.division ||
+        existingDriver.status !== normalizedStatus;
+      if (isAdminMode && teamOrDivisionChanged && normalizedStatus === 'Teamfahrer' && normalizedTeamId) {
+        const currentTeamDrivers = getTeamDivisionDrivers(
+          drivers,
+          normalizedTeamId,
+          driver.division,
+          driver.id
+        );
+        if (currentTeamDrivers.length >= MAX_DRIVERS_PER_TEAM_PER_DIVISION) {
+          const teamName = teams.find((t) => t.id === normalizedTeamId)?.name ?? normalizedTeamId;
+          pushToast(
+            `${teamName} hat in Division ${driver.division} bereits ${MAX_DRIVERS_PER_TEAM_PER_DIVISION} Fahrer (Maximum).`,
+            'red'
+          );
+          return false;
+        }
+      }
       const shouldCheckNumberUniqueness =
         isDriverActiveInSeason(updated) &&
         (!existingDriver ||
@@ -1707,13 +1723,21 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      setDrivers((prev) => {
-        const exists = prev.some((d) => d.id === updated.id);
-        return exists ? prev.map((d) => (d.id === updated.id ? updated : d)) : [...prev, updated];
-      });
+      const isSelfLinkedDriver = Boolean(
+        user &&
+          (updated.ownerUid === user.uid ||
+            existingDriver?.ownerUid === user.uid ||
+            (role === 'driver' && activeDriverId === updated.id) ||
+            currentUserAccount?.linkedDriverId === updated.id)
+      );
+
       if (isCloudAdmin && cloudConnected) {
+        setDrivers((prev) => {
+          const exists = prev.some((d) => d.id === updated.id);
+          return exists ? prev.map((d) => (d.id === updated.id ? updated : d)) : [...prev, updated];
+        });
         await persistAdminDoc('drivers', updated.id, updated);
-      } else if (user && updated.ownerUid === user.uid && cloudConnected) {
+      } else if (isSelfLinkedDriver && cloudConnected) {
         try {
           await setDoc(
             doc(db, 'drivers', updated.id),
@@ -1739,14 +1763,40 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             },
             { merge: true }
           );
+          setDrivers((prev) => {
+            const exists = prev.some((d) => d.id === updated.id);
+            return exists ? prev.map((d) => (d.id === updated.id ? updated : d)) : [...prev, updated];
+          });
         } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `drivers/${updated.id}`);
+          console.error('Driver self-edit Firestore update failed:', err);
+          pushToast(
+            'Speichern in der Cloud fehlgeschlagen. Bitte neu anmelden oder den Admin informieren.',
+            'red'
+          );
+          return false;
         }
+      } else {
+        setDrivers((prev) => {
+          const exists = prev.some((d) => d.id === updated.id);
+          return exists ? prev.map((d) => (d.id === updated.id ? updated : d)) : [...prev, updated];
+        });
       }
       pushToast(`Profil „${updated.name}“ aktualisiert`, 'cyan');
       return true;
     },
-    [drivers, teams, activeSeason.divisionCount, isCloudAdmin, cloudConnected, user, persistAdminDoc, pushToast]
+    [
+      drivers,
+      teams,
+      isAdminMode,
+      isCloudAdmin,
+      cloudConnected,
+      user,
+      role,
+      activeDriverId,
+      currentUserAccount?.linkedDriverId,
+      persistAdminDoc,
+      pushToast,
+    ]
   );
 
   const saveDriverContract = useCallback(
@@ -4380,6 +4430,8 @@ export const LeagueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         route,
         setRoute,
         selectedDriverId,
+        driverProfileAutoEdit,
+        clearDriverProfileAutoEdit,
         openDriverProfile,
         closeDriverProfile,
         activeSeasonId,

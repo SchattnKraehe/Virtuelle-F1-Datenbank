@@ -1,8 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, Flag, Gamepad2, LogIn, LogOut, Save, Shield, ShieldCheck, UserCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  Eye,
+  Flag,
+  Gamepad2,
+  LogIn,
+  LogOut,
+  Pencil,
+  Save,
+  Shield,
+  ShieldCheck,
+  UserCheck,
+  UserCircle2,
+} from 'lucide-react';
 import { useLeague } from '../context/LeagueContext';
 import { ADMIN_EMAIL } from '../lib/firebase';
-import { ModalShell } from './SharedUI';
+import { CountryFlag, ModalShell } from './SharedUI';
 
 export const AuthModal: React.FC = () => {
   const {
@@ -20,6 +33,7 @@ export const AuthModal: React.FC = () => {
     loginWithGoogle,
     logout,
     updateOwnProfileIds,
+    openDriverProfile,
   } = useLeague();
 
   const [selectedDriver, setSelectedDriver] = useState<string>(
@@ -48,6 +62,15 @@ export const AuthModal: React.FC = () => {
       setSavingIds(false);
     }
   };
+
+  const linkedDriver = user
+    ? drivers.find(
+        (d) =>
+          (activeDriverId && d.id === activeDriverId) ||
+          (currentUserAccount?.linkedDriverId && d.id === currentUserAccount.linkedDriverId) ||
+          (d.ownerUid && d.ownerUid === user.uid)
+      )
+    : undefined;
 
   const cloudRoleLabel = isCloudAdmin
     ? 'Verifizierter Admin'
@@ -103,6 +126,70 @@ export const AuthModal: React.FC = () => {
                 <div className="rounded-lg bg-[#EAB308]/10 border border-[#EAB308]/35 px-3 py-2 text-xs text-[#FDE047]">
                   Dein Konto ist registriert. Sobald der Admin deine Rolle (Fahrer, Teamchef, Ligaleiter oder Admin) zuweist, werden deine Rechte automatisch aktiviert.
                 </div>
+              )}
+
+              {/* Direct Shortcut to Linked Driver Profile (Name, Nummer, Land, Geburtstag, Helm & Bild) */}
+              {linkedDriver ? (
+                <div className="rounded-lg bg-[#06B6D4]/10 border border-[#06B6D4]/40 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium uppercase tracking-wider text-[#22D3EE]">
+                        Dein verknüpftes Fahrerprofil
+                      </div>
+                      <div className="flex items-center gap-2 mt-1 flex-wrap">
+                        <CountryFlag
+                          code={linkedDriver.countryCode}
+                          alt={linkedDriver.countryName}
+                          className="w-5 h-3.5"
+                        />
+                        <span className="text-sm font-semibold text-white truncate">
+                          {linkedDriver.name}
+                        </span>
+                        <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-[#0A0D12] border border-white/15 text-slate-200">
+                          #{linkedDriver.number}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 mt-1">
+                        Hier kannst du deine Startnummer, Nationalität, Geburtstag, F1-Start, Helm &amp; Profilbild selbst bearbeiten.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginModalOpen(false);
+                        openDriverProfile(linkedDriver.id, { autoEdit: true });
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#06B6D4] text-[#041218] hover:bg-[#22D3EE] transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Mein Profil bearbeiten</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginModalOpen(false);
+                        openDriverProfile(linkedDriver.id);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-white/15 text-slate-200 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                    >
+                      <UserCircle2 className="w-3.5 h-3.5" />
+                      <span>Profil ansehen</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                currentUserAccount?.role === 'driver' &&
+                currentUserAccount.status === 'active' &&
+                !isCloudAdmin && (
+                  <div className="rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/40 px-3 py-2.5 flex items-start gap-2 text-xs text-[#FDE68A]">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#FBBF24]" />
+                    <span>
+                      Deine Rolle ist auf <strong>Fahrer</strong> gesetzt, aber es ist noch kein Fahrerprofil zugeordnet. Bitte den Admin, dich in den Liga-Einstellungen mit deinem Fahrer zu verknüpfen.
+                    </span>
+                  </div>
+                )
               )}
 
               {/* Optional EA / PlayStation / Discord Profile IDs */}
@@ -180,6 +267,10 @@ export const AuthModal: React.FC = () => {
           {isCloudAdmin ? (
             <p className="text-xs text-slate-500 mt-2">
               Admin-Speicherung in Firestore ist für {ADMIN_EMAIL} aktiv.
+            </p>
+          ) : linkedDriver ? (
+            <p className="text-xs text-slate-500 mt-2">
+              Dein Konto ist freigeschaltet und mit <strong>{linkedDriver.name}</strong> verknüpft.
             </p>
           ) : (
             <p className="text-xs text-slate-500 mt-2">
